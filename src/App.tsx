@@ -1235,6 +1235,13 @@ export default function App() {
         </aside>
 
         <section className="workspace">
+          {(view.kind === "tasks" || view.kind === "inbox") && taskTabs}
+          {(view.kind === "today" ||
+            view.kind === "week" ||
+            view.kind === "plans" ||
+            view.kind === "people") &&
+            plannerTabs}
+          {view.kind === "settings" && settingsTabs}
           {view.kind === "assistant" && (
             <AssistantView
               headingRef={assistantHeading}
@@ -1290,13 +1297,6 @@ export default function App() {
               onStop={() => void stopTask()}
             />
           )}
-          {(view.kind === "tasks" || view.kind === "inbox") && taskTabs}
-          {(view.kind === "today" ||
-            view.kind === "week" ||
-            view.kind === "plans" ||
-            view.kind === "people") &&
-            plannerTabs}
-          {view.kind === "settings" && settingsTabs}
           {settingsTab === "app" && (
             <AppSettings
               status={status}

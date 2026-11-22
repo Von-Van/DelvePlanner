@@ -1841,7 +1841,7 @@ kbd {
 
 /* Settings */
 .settings-page .settings-grid {
-  margin-top: 6px;
+  margin-top: 22px;
 }
 .onboarding-panel h2 {
   margin: 0;
@@ -5115,7 +5115,7 @@ kbd.off {
 
 /* What Delve Planner knows: the profile you set, and what it worked out for itself. */
 .knowledge-page {
-  padding: 0 34px 60px;
+  padding: 0 0 60px;
 }
 .knowledge-block {
   margin: 26px 0 0;
