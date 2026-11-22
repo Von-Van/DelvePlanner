@@ -45,8 +45,10 @@ export type SectionShortcut =
   | "knowledge";
 
 /**
- * ⌘1 to ⌘3 open the three main areas: Assistant, Schedule, and Projects. ⌘4 to ⌘7 keep the places
- * they opened before the assistant-first layout, so habits and the docs still hold.
+ * The sidebar holds Assistant, Tasks, Planner and Assistant check, but the number keys keep the places
+ * they opened before, so habits and the docs still hold. ⌘1 opens the Assistant; ⌘2 opens the Planner
+ * on Today or Week (whichever was used last); ⌘3 opens Planner › Plans and ⌘4 Planner › People;
+ * ⌘5 opens Tasks › Inbox; ⌘6 and ⌘7 open the Calendars and What Delve knows tabs of Settings.
  */
 export const sectionShortcuts: Readonly<Record<string, SectionShortcut>> = {
   "1": "assistant",

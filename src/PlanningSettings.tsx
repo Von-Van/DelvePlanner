@@ -180,7 +180,7 @@ export function QuickCaptureSetting({
 const shortcuts: [keys: string, action: string][] = [
   [
     `${commandShortcutText("1")}–${commandShortcutText("7")}`,
-    "Go to Assistant, Schedule, Projects, People, Inbox, Calendars, or What it knows",
+    "Go to Assistant, Planner (Today or Week), Plans, People, Inbox, Calendars, or What Delve knows",
   ],
   [commandShortcutText("N"), "New task for the day, week, or plan in view"],
   [commandShortcutText("N", { shift: true }), "New plan"],
