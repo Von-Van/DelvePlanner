@@ -1,6 +1,6 @@
 /* Assistant check screen (it replaced Model & Evaluation). */
 .evaluation-page {
-  padding: 0 34px 60px;
+  padding: 0 0 60px;
   color: var(--text);
 }
 
@@ -467,7 +467,7 @@ button.evaluation-run:focus-visible {
 
 @media (max-width: 640px) {
   .evaluation-page {
-    padding: 0 16px 40px;
+    padding: 0 0 40px;
   }
 
   .evaluation-cases thead {
@@ -724,4 +724,20 @@ button.evaluation-run:focus-visible {
   display: block;
   margin: 4px 0 6px;
   font-size: 14px;
+}
+.evaluation-page > .topbar {
+  margin-bottom: 20px;
+}
+.evaluation-cases td:nth-last-child(-n + 2) {
+  white-space: nowrap;
+}
+.check-dev .evaluation-metrics {
+  grid-template-columns: repeat(6, minmax(72px, auto));
+  justify-content: start;
+  gap: 4px 28px;
+}
+.check-dev p.evaluation-model {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 12px;
 }

@@ -236,10 +236,10 @@ export function AssistantView({
         </div>
         <div className="date-controls">
           <button className="secondary-button" onClick={onOpenSchedule}>
-            Schedule
+            Planner
           </button>
           <button className="secondary-button" onClick={onOpenProjects}>
-            Projects
+            Plans
           </button>
         </div>
       </header>
@@ -531,7 +531,7 @@ function DaySummary({
         </ul>
       )}
       <button className="text-button" onClick={onOpenSchedule}>
-        Open in Schedule <Glyph>→</Glyph>
+        Open planner <Glyph>→</Glyph>
       </button>
     </section>
   );
