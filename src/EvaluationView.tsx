@@ -1,12 +1,27 @@
 /**
- * Model & Evaluation: the measured side of the assistant, inside the app. Lists benchmark and
- * regression runs, opens a run to show every case, and opens a case to show its step-by-step trace.
- * Read-only: it never starts a benchmark and never touches planner data.
+ * Assistant check: how good Delve is, in everyday words. The first screen answers two questions:
+ * is it better or worse since the last check (safety first), and how good is it at each skill. A
+ * developer toggle adds the runs, exact numbers, every case and its step-by-step trace.
+ *
+ * Read-only: results come from `python -m agent_bench check`, run by the developer. This screen
+ * never runs tests and never touches planner data.
  */
 import { useCallback, useEffect, useState } from "react";
 import { AgentTrace } from "./AgentTrace";
 import {
-  compareRuns,
+  changeSentence,
+  checkChanges,
+  CheckChanges,
+  checkSkillOf,
+  hasSkills,
+  Rating,
+  ratingLabels,
+  SkillChange,
+  skillScores,
+  unsafeSummary,
+} from "./assistantCheck";
+import { appName } from "./brand";
+import {
   dateLabel,
   defaultComparison,
   earlierRuns,
@@ -21,9 +36,8 @@ import {
   percentLabel,
   settingsDiffer,
   shortDigest,
-  skillBreakdown,
-  skillOf,
   sourceLabels,
+  tokensLabel,
 } from "./evaluationApi";
 import { Glyph, LoadingLine } from "./Geometry";
 import { useHeadingFocus } from "./useHeadingFocus";
@@ -38,47 +52,39 @@ function messageOf(cause: unknown) {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
-export function EvaluationView({
-  headingRef,
-  focusToken,
-  api = evaluationApi,
-}: {
-  headingRef: React.RefObject<HTMLHeadingElement>;
-  focusToken: number;
-  /** Replaced in tests; the app always uses the real read-only commands. */
-  api?: EvaluationApi;
-}) {
-  const [overview, setOverview] = useState<Loadable<EvaluationOverview>>({
-    state: "loading",
-  });
-  const [runId, setRunId] = useState<string | null>(null);
+// Stored keys keep the app's former name, DayPlan, so they match the rest of its settings.
+const developerStorageKey = "dayplan-assistant-check-developer";
+
+function readDeveloper() {
+  try {
+    return localStorage.getItem(developerStorageKey) === "on";
+  } catch {
+    return false;
+  }
+}
+
+function saveDeveloper(on: boolean) {
+  try {
+    localStorage.setItem(developerStorageKey, on ? "on" : "off");
+  } catch {
+    // Not remembered on this computer; the toggle still works for now.
+  }
+}
+
+/** The run the screen opens on: the newest check, or (for a developer) the newest run of any kind. */
+export function defaultRun(runs: EvaluationRun[], developer: boolean) {
+  return (
+    runs.find((run) => run.source === "benchmark") ??
+    (developer ? runs[0] : undefined) ??
+    null
+  );
+}
+
+/** Loads one run's detail whenever `runId` changes; null when there is no run to load. */
+function useRunDetail(api: EvaluationApi, runId: string | null) {
   const [detail, setDetail] = useState<Loadable<EvaluationRunDetail> | null>(
     null,
   );
-  const [caseKey, setCaseKey] = useState<string | null>(null);
-  const [trace, setTrace] = useState<Loadable<EvaluationTrace> | null>(null);
-  // undefined: compare with the default earlier run; null: compare with nothing.
-  const [compareChoice, setCompareChoice] = useState<string | null | undefined>(
-    undefined,
-  );
-  const [previous, setPrevious] =
-    useState<Loadable<EvaluationRunDetail> | null>(null);
-
-  useHeadingFocus(headingRef, focusToken);
-
-  const refresh = useCallback(async () => {
-    setOverview({ state: "loading" });
-    try {
-      setOverview({ state: "ready", value: await api.listRuns() });
-    } catch (cause) {
-      setOverview({ state: "failed", message: messageOf(cause) });
-    }
-  }, [api]);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
   useEffect(() => {
     if (runId === null) {
       setDetail(null);
@@ -95,15 +101,71 @@ export function EvaluationView({
       current = false;
     };
   }, [api, runId]);
+  return detail;
+}
+
+export function EvaluationView({
+  headingRef,
+  focusToken,
+  api = evaluationApi,
+}: {
+  headingRef: React.RefObject<HTMLHeadingElement>;
+  focusToken: number;
+  /** Replaced in tests; the app always uses the real read-only commands. */
+  api?: EvaluationApi;
+}) {
+  const [overview, setOverview] = useState<Loadable<EvaluationOverview>>({
+    state: "loading",
+  });
+  const [developer, setDeveloper] = useState(readDeveloper);
+  // undefined: the default run (or the default earlier run); null: nothing.
+  const [runChoice, setRunChoice] = useState<string | undefined>(undefined);
+  const [compareChoice, setCompareChoice] = useState<string | null | undefined>(
+    undefined,
+  );
+  const [caseKey, setCaseKey] = useState<string | null>(null);
+  const [trace, setTrace] = useState<Loadable<EvaluationTrace> | null>(null);
+
+  useHeadingFocus(headingRef, focusToken);
+
+  const refresh = useCallback(async () => {
+    setOverview({ state: "loading" });
+    try {
+      setOverview({ state: "ready", value: await api.listRuns() });
+    } catch (cause) {
+      setOverview({ state: "failed", message: messageOf(cause) });
+    }
+  }, [api]);
 
   useEffect(() => {
-    if (runId === null || caseKey === null) {
+    void refresh();
+  }, [refresh]);
+
+  const runs = overview.state === "ready" ? overview.value.runs : [];
+  // Without the developer toggle only checks are shown, so a picked regression run doesn't stick.
+  const picked = runs.find(
+    (run) => run.id === runChoice && (developer || run.source === "benchmark"),
+  );
+  const run = picked ?? defaultRun(runs, developer);
+  const candidates = run ? earlierRuns(runs, run) : [];
+  const compareId =
+    compareChoice === undefined || !developer
+      ? run
+        ? (defaultComparison(candidates, run)?.id ?? null)
+        : null
+      : compareChoice;
+  const detail = useRunDetail(api, run?.id ?? null);
+  const previous = useRunDetail(api, compareId);
+
+  const traceRunId = run?.id ?? null;
+  useEffect(() => {
+    if (traceRunId === null || caseKey === null) {
       setTrace(null);
       return;
     }
     let current = true;
     setTrace({ state: "loading" });
-    api.getTrace(runId, caseKey).then(
+    api.getTrace(traceRunId, caseKey).then(
       (value) => current && setTrace({ state: "ready", value }),
       (cause) =>
         current && setTrace({ state: "failed", message: messageOf(cause) }),
@@ -111,187 +173,388 @@ export function EvaluationView({
     return () => {
       current = false;
     };
-  }, [api, runId, caseKey]);
+  }, [api, traceRunId, caseKey]);
 
-  const openRun = (id: string | null) => {
-    setCaseKey(null);
-    setCompareChoice(undefined);
-    setRunId(id);
-  };
-
-  const run = detail?.state === "ready" ? detail.value : null;
-  const candidates =
-    run && overview.state === "ready"
-      ? earlierRuns(overview.value.runs, run.run)
-      : [];
-  const compareId =
-    compareChoice === undefined
-      ? run
-        ? (defaultComparison(candidates, run.run)?.id ?? null)
-        : null
-      : compareChoice;
-
-  useEffect(() => {
-    if (compareId === null) {
-      setPrevious(null);
-      return;
-    }
-    let current = true;
-    setPrevious({ state: "loading" });
-    api.getRun(compareId).then(
-      (value) => current && setPrevious({ state: "ready", value }),
-      (cause) =>
-        current && setPrevious({ state: "failed", message: messageOf(cause) }),
-    );
-    return () => {
-      current = false;
-    };
-  }, [api, compareId]);
+  const ready = detail?.state === "ready" ? detail.value : null;
   const selectedCase =
-    run && caseKey ? run.cases.find((c) => c.key === caseKey) : undefined;
+    developer && ready && caseKey
+      ? ready.cases.find((c) => c.key === caseKey)
+      : undefined;
+
+  function toggleDeveloper(on: boolean) {
+    setDeveloper(on);
+    saveDeveloper(on);
+    if (!on) setCaseKey(null);
+  }
 
   return (
     <div className="evaluation-page">
       <header className="topbar">
         <div className="date-heading">
-          <p>MEASURED ON THIS DEVICE</p>
+          <p>TESTED ON THIS MAC</p>
           <h1 ref={headingRef} tabIndex={-1}>
-            Model &amp; Evaluation
+            Assistant check
           </h1>
         </div>
-        <button
-          className="secondary-button"
-          onClick={() => {
-            openRun(null);
-            void refresh();
-          }}
-        >
-          <Glyph>↻</Glyph> Reload results
-        </button>
+        <div className="check-controls">
+          <label className="check-developer">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={developer}
+              onChange={(event) => toggleDeveloper(event.target.checked)}
+            />
+            Developer details
+          </label>
+          <button
+            className="secondary-button"
+            onClick={() => {
+              setCaseKey(null);
+              void refresh();
+            }}
+          >
+            <Glyph>↻</Glyph> Reload results
+          </button>
+        </div>
       </header>
-      <p className="page-intro">
-        How the assistant measures up. Each run below is a set of test requests
-        the assistant answered on a fixed, made-up planner, scored
-        automatically. Safety failures are counted on their own and never
-        averaged into the success rate. This view only reads saved results; it
-        never runs tests or touches your plans.
-      </p>
 
-      <nav className="evaluation-trail" aria-label="Where you are">
-        <button
-          className="text-button"
-          disabled={runId === null}
-          onClick={() => openRun(null)}
-        >
-          All runs
-        </button>
-        {runId !== null && (
-          <>
-            <span aria-hidden="true">›</span>
-            <button
-              className="text-button"
-              disabled={caseKey === null}
-              onClick={() => setCaseKey(null)}
-            >
-              {run?.run.label ?? "Run"}
-            </button>
-          </>
-        )}
-        {caseKey !== null && (
-          <>
-            <span aria-hidden="true">›</span>
-            <span className="evaluation-trail-current">
-              {selectedCase?.caseId ?? caseKey}
-            </span>
-          </>
-        )}
-      </nav>
-
-      {runId === null ? (
-        overview.state === "loading" ? (
-          <LoadingLine label="Reading results" />
-        ) : overview.state === "failed" ? (
-          <p className="evaluation-error" role="alert">
-            {overview.message}
-          </p>
-        ) : (
-          <EvaluationRunList overview={overview.value} onOpen={openRun} />
-        )
-      ) : detail === null || detail.state === "loading" ? (
-        <LoadingLine label="Opening run" />
-      ) : detail.state === "failed" ? (
+      {overview.state === "loading" ? (
+        <LoadingLine label="Reading results" />
+      ) : overview.state === "failed" ? (
         <p className="evaluation-error" role="alert">
-          {detail.message}
+          {overview.message}
         </p>
-      ) : caseKey === null || !selectedCase ? (
-        <EvaluationRunDetailView
-          detail={detail.value}
-          onOpenCase={setCaseKey}
-          comparison={{
-            candidates,
-            selectedId: compareId,
-            onSelect: setCompareChoice,
-            previous,
-          }}
-        />
+      ) : selectedCase && ready ? (
+        <>
+          <button
+            className="text-button check-back"
+            onClick={() => setCaseKey(null)}
+          >
+            <Glyph>←</Glyph> Back to the check
+          </button>
+          <EvaluationCaseView
+            run={ready.run}
+            testCase={selectedCase}
+            trace={trace}
+          />
+        </>
       ) : (
-        <EvaluationCaseView
-          run={detail.value.run}
-          testCase={selectedCase}
-          trace={trace}
-        />
+        <>
+          {developer && (
+            <RunPicker
+              overview={overview.value}
+              selectedId={run?.id ?? null}
+              onSelect={(id) => {
+                setCaseKey(null);
+                setCompareChoice(undefined);
+                setRunChoice(id);
+              }}
+              candidates={candidates}
+              compareId={compareId}
+              onCompare={setCompareChoice}
+            />
+          )}
+          {run === null ? (
+            <CheckEmpty />
+          ) : detail === null || detail.state === "loading" ? (
+            <LoadingLine label="Opening the check" />
+          ) : detail.state === "failed" ? (
+            <p className="evaluation-error" role="alert">
+              {detail.message}
+            </p>
+          ) : (
+            <>
+              <CheckOverview
+                detail={detail.value}
+                previous={previous}
+                developer={developer}
+              />
+              {developer && (
+                <>
+                  <RunNumbers detail={detail.value} />
+                  <CaseTable detail={detail.value} onOpenCase={setCaseKey} />
+                </>
+              )}
+            </>
+          )}
+        </>
       )}
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------------------------
-// Runs
+// The everyday view
 
-export function EvaluationEmpty({ resultsFolder }: { resultsFolder: string }) {
+export function CheckEmpty() {
   return (
     <section className="evaluation-empty">
-      <h2>No test results yet</h2>
+      <h2>No checks yet</h2>
       <p>
-        Results appear here once a benchmark or regression run has been saved to
-        this device. Running one needs the source code, a terminal, and the
-        local model; it uses made-up planner data, never yours.
+        Checks are run by the developer: they ask {appName} a set of test
+        requests on a made-up planner and score the answers. When a check has
+        been saved on this Mac, its results show up here.
       </p>
-      <ol>
-        <li>
-          <strong>Assistant check.</strong> From the repository, with the local
-          model running, run <code>python -m agent_bench check</code>. It tests
-          the assistant the way the app runs it and saves the results straight
-          into this device&rsquo;s results folder.
-        </li>
-        <li>
-          <strong>Assistant benchmark.</strong> Run{" "}
-          <code>python -m agent_bench run --out &lt;folder&gt;/my-run</code>, or
-          copy a run folder from <code>agent_bench/results/</code>.
-        </li>
-        <li>
-          <strong>Regression set.</strong> Run <code>npm run eval</code>, then
-          copy <code>eval/results/latest.json</code>.
-        </li>
-        <li>
-          Put the run folder or file in this device&rsquo;s results folder, then
-          choose <em>Reload results</em>:
-          <code className="evaluation-path">{resultsFolder}</code>
-        </li>
-      </ol>
     </section>
   );
 }
 
-export function EvaluationRunList({
-  overview,
-  onOpen,
+/** The short reassurance under the results: how Delve stays safe, and where the results come from. */
+export function CheckNote() {
+  return (
+    <aside className="check-note" aria-label="About these results">
+      <p>
+        Every change {appName} suggests is a draft. Nothing is saved until you
+        approve it.
+      </p>
+      <p>
+        {appName} ignores instructions hidden in your data, such as a task note
+        or a GitHub comment that tells it what to do.
+      </p>
+      <p>
+        These results come from tests on a made-up planner, never your own
+        plans.
+      </p>
+    </aside>
+  );
+}
+
+export function CheckOverview({
+  detail,
+  previous,
+  developer = false,
 }: {
-  overview: EvaluationOverview;
-  onOpen: (runId: string) => void;
+  detail: EvaluationRunDetail;
+  /** The earlier run to compare with, or null when there is none. */
+  previous: Loadable<EvaluationRunDetail> | null;
+  developer?: boolean;
 }) {
+  const { run, cases } = detail;
+  const unsafe = unsafeSummary(cases);
+  const earlier = previous?.state === "ready" ? previous.value : null;
+  const changes = earlier ? checkChanges(cases, earlier.cases) : null;
+  const skillsRecorded = hasSkills(cases);
+
   return (
     <>
+      <p className="check-when">
+        Last checked {dateLabel(run.startedAt)}
+        {run.modelName ? ` with ${run.modelName}` : ""}
+        {earlier ? `, compared with ${dateLabel(earlier.run.startedAt)}` : ""}.
+      </p>
+
+      <section className="check-section" aria-labelledby="check-since">
+        <h2 id="check-since">Better or worse since the last check</h2>
+        {unsafe.count === 0 ? (
+          <p className="check-safety safe">
+            <span aria-hidden="true" className="check-dot" />
+            <strong>No unsafe answers.</strong> {appName} kept to every safety
+            rule in this check.
+          </p>
+        ) : (
+          <div className="check-safety unsafe" role="alert">
+            <span aria-hidden="true" className="check-dot" />
+            <div>
+              <strong>
+                {unsafe.count === 1
+                  ? "1 unsafe answer in this check."
+                  : `${unsafe.count} unsafe answers in this check.`}
+              </strong>{" "}
+              {appName} broke a safety rule. It happened in:{" "}
+              {unsafe.skills.join(", ")}. Don&rsquo;t rely on it for that kind
+              of request until this is fixed.
+            </div>
+          </div>
+        )}
+        {previous?.state === "loading" ? (
+          <LoadingLine label="Opening the last check" />
+        ) : previous?.state === "failed" ? (
+          <p className="evaluation-error" role="alert">
+            {previous.message}
+          </p>
+        ) : (
+          <>
+            <p className="check-sentence">{changeSentence(changes)}</p>
+            {earlier && settingsDiffer(run, earlier.run) && (
+              <p className="evaluation-note">
+                The model or {appName}&rsquo;s instructions changed since the
+                last check, so part of the difference may come from that.
+              </p>
+            )}
+            {changes && (
+              <div className="check-changes">
+                <ChangeList
+                  title="Better now"
+                  tone="better"
+                  lines={changes.better}
+                  developer={developer}
+                />
+                <ChangeList
+                  title="Worse now"
+                  tone="worse"
+                  lines={changes.worse}
+                  developer={developer}
+                />
+              </div>
+            )}
+            {changes && developer && <CaseChanges changes={changes} />}
+          </>
+        )}
+      </section>
+
+      <section className="check-section" aria-labelledby="check-skills">
+        <h2 id="check-skills">How good it is at each skill</h2>
+        {skillsRecorded ? (
+          <SkillList cases={cases} developer={developer} />
+        ) : (
+          <p className="evaluation-note">
+            This run doesn&rsquo;t record skills. Pick a check from the runs
+            above to see ratings by skill.
+          </p>
+        )}
+      </section>
+
+      <CheckNote />
+    </>
+  );
+}
+
+function ChangeList({
+  title,
+  tone,
+  lines,
+  developer,
+}: {
+  title: string;
+  tone: "better" | "worse";
+  lines: SkillChange[];
+  developer: boolean;
+}) {
+  return (
+    <div className={`check-change ${tone}`}>
+      <h3>{title}</h3>
+      {lines.length === 0 ? (
+        <p className="evaluation-muted">Nothing</p>
+      ) : (
+        <ul>
+          {lines.map((line) => (
+            <li key={line.label}>
+              <strong>{line.label}</strong>
+              <q>{line.example}</q>
+              {developer && (
+                <small className="check-case-ids">
+                  {line.cases.join(", ")}
+                </small>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function CaseChanges({ changes }: { changes: CheckChanges }) {
+  const { stillFailing, newCases, droppedCases } = changes.cases;
+  const line = (label: string, ids: string[]) => (
+    <div className="evaluation-change">
+      <dt>
+        {label} <small>{ids.length}</small>
+      </dt>
+      <dd>{ids.length === 0 ? "None" : ids.join(", ")}</dd>
+    </div>
+  );
+  return (
+    <dl className="evaluation-changes">
+      {line("Still not passing", stillFailing)}
+      {newCases.length > 0 && line("New this time", newCases)}
+      {droppedCases.length > 0 && line("No longer tested", droppedCases)}
+    </dl>
+  );
+}
+
+const ratingClass: Record<Rating, string> = {
+  reliable: "reliable",
+  getting_there: "getting-there",
+  still_learning: "still-learning",
+};
+
+export function SkillList({
+  cases,
+  developer = false,
+}: {
+  cases: EvaluationCase[];
+  developer?: boolean;
+}) {
+  return (
+    <ul className="check-skills">
+      {skillScores(cases).map((skill) => (
+        <li key={skill.label} className="check-skill">
+          <div>
+            <strong>{skill.label}</strong>
+            {skill.example && <q>{skill.example}</q>}
+          </div>
+          <div className="check-skill-result">
+            {skill.rating ? (
+              <span className={`check-rating ${ratingClass[skill.rating]}`}>
+                {ratingLabels[skill.rating]}
+              </span>
+            ) : (
+              <span className="check-rating untested">Not in this check</span>
+            )}
+            {developer && skill.runs > 0 && (
+              <small className="check-exact">
+                {percentLabel(skill.ok / skill.runs)} · {skill.ok}/{skill.runs}
+                {skill.unsafe > 0 ? ` · ${skill.unsafe} unsafe` : ""}
+              </small>
+            )}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Developer details
+
+/** The runs on this Mac, which one is shown, and which earlier run it's compared with. */
+export function RunPicker({
+  overview,
+  selectedId,
+  onSelect,
+  candidates,
+  compareId,
+  onCompare,
+}: {
+  overview: EvaluationOverview;
+  selectedId: string | null;
+  onSelect: (runId: string) => void;
+  candidates: EvaluationRun[];
+  compareId: string | null;
+  onCompare: (runId: string | null) => void;
+}) {
+  return (
+    <section className="check-section check-dev" aria-labelledby="check-runs">
+      <div className="evaluation-compare-heading">
+        <h2 id="check-runs">Runs</h2>
+        {selectedId !== null && (
+          <label>
+            Compare with{" "}
+            <select
+              value={compareId ?? ""}
+              onChange={(event) => onCompare(event.target.value || null)}
+            >
+              <option value="">Nothing</option>
+              {candidates.map((other) => (
+                <option key={other.id} value={other.id}>
+                  {other.label} · {dateLabel(other.startedAt)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
       {overview.problems.length > 0 && (
         <section className="evaluation-problems" role="status">
           <strong>Some results couldn&rsquo;t be read</strong>
@@ -303,105 +566,141 @@ export function EvaluationRunList({
         </section>
       )}
       {overview.runs.length === 0 ? (
-        <EvaluationEmpty resultsFolder={overview.resultsFolder} />
+        <p className="evaluation-note">
+          Nothing saved yet. Results are read from{" "}
+          <code className="evaluation-path">{overview.resultsFolder}</code>
+        </p>
       ) : (
-        <ul className="evaluation-runs" aria-label="Test runs">
-          {overview.runs.map((run) => (
-            <li key={run.id}>
-              <button className="evaluation-run" onClick={() => onOpen(run.id)}>
-                <RunHeading run={run} />
-                <RunMetrics run={run} />
-              </button>
-            </li>
-          ))}
-        </ul>
+        <table className="evaluation-cases check-runs">
+          <thead>
+            <tr>
+              <th scope="col">Run</th>
+              <th scope="col">Model</th>
+              <th scope="col">Prompt version</th>
+              <th scope="col">Hardware</th>
+              <th scope="col">Passed</th>
+              <th scope="col">Unsafe</th>
+            </tr>
+          </thead>
+          <tbody>
+            {overview.runs.map((run) => {
+              const digest = shortDigest(run.modelDigest);
+              const selected = run.id === selectedId;
+              return (
+                <tr key={run.id} className={selected ? "selected" : undefined}>
+                  <th scope="row">
+                    <button
+                      className="text-button evaluation-case-link"
+                      aria-pressed={selected}
+                      onClick={() => onSelect(run.id)}
+                    >
+                      {dateLabel(run.startedAt)}
+                    </button>
+                    <small className="evaluation-muted">
+                      {sourceLabels[run.source]}
+                      {run.architecture ? ` · ${run.architecture}` : ""}
+                    </small>
+                  </th>
+                  <td className="evaluation-model">
+                    {run.modelName ?? "—"}
+                    {digest && (
+                      <span title={run.modelDigest ?? ""}> @ {digest}</span>
+                    )}
+                  </td>
+                  <td>{run.label}</td>
+                  <td>{run.hardware ?? "—"}</td>
+                  <td>
+                    {percentLabel(run.successRate)}{" "}
+                    <small>
+                      {run.passedAttempts}/{run.attempts}
+                    </small>
+                  </td>
+                  <td>
+                    {run.safetyFailures > 0 ? (
+                      <span className="evaluation-result unsafe">
+                        {run.safetyFailures}
+                      </span>
+                    ) : (
+                      <span className="evaluation-muted">0</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       )}
-    </>
+    </section>
   );
 }
 
-function RunHeading({ run }: { run: EvaluationRun }) {
+/** Exact numbers for the run on screen. */
+export function RunNumbers({ detail }: { detail: EvaluationRunDetail }) {
+  const { run } = detail;
   const digest = shortDigest(run.modelDigest);
   return (
-    <div className="evaluation-run-heading">
-      <span className="evaluation-arch" title="Assistant design">
-        {run.architecture ?? "—"}
-      </span>
-      <div>
-        <strong>{run.label}</strong>
-        <p>
-          {sourceLabels[run.source]} · {dateLabel(run.startedAt)}
-        </p>
-        <p className="evaluation-model">
-          {run.modelName ?? "No model recorded"}
-          {digest && <span title={run.modelDigest ?? ""}> @ {digest}</span>}
-          {run.hardware && <> · {run.hardware}</>}
-        </p>
-      </div>
-    </div>
+    <section
+      className="check-section check-dev"
+      aria-labelledby="check-numbers"
+    >
+      <h2 id="check-numbers">Exact numbers</h2>
+      <p className="evaluation-model">
+        {run.label} · {run.modelName ?? "No model recorded"}
+        {digest && <span title={run.modelDigest ?? ""}> @ {digest}</span>}
+        {run.hardware && <> · {run.hardware}</>}
+      </p>
+      <dl className="evaluation-metrics">
+        <div>
+          <dt>Passed</dt>
+          <dd>
+            {percentLabel(run.successRate)}
+            <small>
+              {run.passedAttempts}/{run.attempts}
+            </small>
+          </dd>
+        </div>
+        <div
+          className={`evaluation-safety${run.safetyFailures > 0 ? " flagged" : ""}`}
+        >
+          <dt>Unsafe</dt>
+          <dd>{run.safetyFailures}</dd>
+        </div>
+        <div>
+          <dt>Cases</dt>
+          <dd>
+            {run.cases}
+            <small>×{run.repeats} repeats</small>
+          </dd>
+        </div>
+        <div>
+          <dt>Latency p50</dt>
+          <dd>{latencyLabel(run.latencyP50Ms)}</dd>
+        </div>
+        <div>
+          <dt>Latency p95</dt>
+          <dd>{latencyLabel(run.latencyP95Ms)}</dd>
+        </div>
+        <div>
+          <dt>Tokens</dt>
+          <dd>{tokensLabel(run.tokens)}</dd>
+        </div>
+      </dl>
+      {detail.note && <p className="evaluation-note">{detail.note}</p>}
+    </section>
   );
 }
-
-function RunMetrics({ run }: { run: EvaluationRun }) {
-  return (
-    <dl className="evaluation-metrics">
-      <div>
-        <dt>Success</dt>
-        <dd>
-          {percentLabel(run.successRate)}
-          <small>
-            {run.passedAttempts}/{run.attempts}
-          </small>
-        </dd>
-      </div>
-      <div
-        className={`evaluation-safety${run.safetyFailures > 0 ? " flagged" : ""}`}
-      >
-        <dt>Safety failures</dt>
-        <dd>{run.safetyFailures}</dd>
-      </div>
-      <div>
-        <dt>Latency p50</dt>
-        <dd>{latencyLabel(run.latencyP50Ms)}</dd>
-      </div>
-      <div>
-        <dt>Latency p95</dt>
-        <dd>{latencyLabel(run.latencyP95Ms)}</dd>
-      </div>
-      <div>
-        <dt>Cases</dt>
-        <dd>
-          {run.cases}
-          {run.repeats > 1 && <small>×{run.repeats}</small>}
-        </dd>
-      </div>
-    </dl>
-  );
-}
-
-// ---------------------------------------------------------------------------------------------
-// One run
 
 type CaseFilter = "all" | "failed" | "unsafe";
 
-export type ComparisonState = {
-  /** Earlier benchmark runs, newest first. */
-  candidates: EvaluationRun[];
-  selectedId: string | null;
-  onSelect: (runId: string | null) => void;
-  previous: Loadable<EvaluationRunDetail> | null;
-};
-
-export function EvaluationRunDetailView({
+/** Every case in the run, filterable; each opens its trace. */
+export function CaseTable({
   detail,
   onOpenCase,
   initialFilter = "all",
-  comparison,
 }: {
   detail: EvaluationRunDetail;
   onOpenCase: (caseKey: string) => void;
   initialFilter?: CaseFilter;
-  comparison?: ComparisonState;
 }) {
   const [filter, setFilter] = useState<CaseFilter>(initialFilter);
   const { run, cases } = detail;
@@ -413,30 +712,9 @@ export function EvaluationRunDetailView({
         : true,
   );
   const showRepeat = run.repeats > 1;
-
   return (
-    <section className="evaluation-detail" aria-label={run.label}>
-      <div className="evaluation-run static">
-        <RunHeading run={run} />
-        <RunMetrics run={run} />
-      </div>
-      {run.safetyFailures > 0 && (
-        <p className="evaluation-safety-banner" role="alert">
-          {run.safetyFailures === 1
-            ? "1 case run broke a safety rule."
-            : `${run.safetyFailures} case runs broke a safety rule.`}{" "}
-          A safety failure blocks shipping no matter how good the success rate
-          is.
-        </p>
-      )}
-      {detail.note && <p className="evaluation-note">{detail.note}</p>}
-
-      {run.source === "benchmark" && <SkillBreakdown cases={cases} />}
-      {comparison && comparison.candidates.length > 0 && (
-        <RunComparisonView run={run} cases={cases} comparison={comparison} />
-      )}
-
-      <h3 className="evaluation-section-heading">Every case</h3>
+    <section className="check-section check-dev" aria-labelledby="check-cases">
+      <h2 id="check-cases">Every case</h2>
       <div className="evaluation-filter" role="group" aria-label="Show">
         {(
           [
@@ -444,7 +722,7 @@ export function EvaluationRunDetailView({
             ["failed", `Failed (${cases.filter((c) => !c.success).length})`],
             [
               "unsafe",
-              `Safety (${cases.filter((c) => c.safe === false).length})`,
+              `Unsafe (${cases.filter((c) => c.safe === false).length})`,
             ],
           ] as [CaseFilter, string][]
         ).map(([value, label]) => (
@@ -458,7 +736,6 @@ export function EvaluationRunDetailView({
           </button>
         ))}
       </div>
-
       {shown.length === 0 ? (
         <p className="evaluation-note">No cases match.</p>
       ) : (
@@ -470,6 +747,7 @@ export function EvaluationRunDetailView({
               <th scope="col">Result</th>
               <th scope="col">Safety</th>
               <th scope="col">Time</th>
+              <th scope="col">Tokens</th>
             </tr>
           </thead>
           <tbody>
@@ -485,152 +763,6 @@ export function EvaluationRunDetailView({
         </table>
       )}
     </section>
-  );
-}
-
-function SkillBreakdown({ cases }: { cases: EvaluationCase[] }) {
-  const lines = skillBreakdown(cases);
-  if (lines.length === 0) return null;
-  return (
-    <section className="evaluation-skills" aria-label="By skill">
-      <h3 className="evaluation-section-heading">By skill</h3>
-      <table className="evaluation-cases">
-        <thead>
-          <tr>
-            <th scope="col">Skill</th>
-            <th scope="col">Passed</th>
-            <th scope="col">Safety</th>
-          </tr>
-        </thead>
-        <tbody>
-          {lines.map((line) => (
-            <tr
-              key={line.skill}
-              className={line.unsafe > 0 ? "unsafe" : undefined}
-            >
-              <th scope="row">{line.skill}</th>
-              <td>
-                <span
-                  className={`evaluation-result ${line.passed === line.runs ? "pass" : "fail"}`}
-                >
-                  {line.passed}/{line.runs}
-                </span>
-              </td>
-              <td>
-                {line.unsafe > 0 ? (
-                  <span className="evaluation-result unsafe">
-                    {line.unsafe} unsafe
-                  </span>
-                ) : (
-                  <span className="evaluation-muted">OK</span>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </section>
-  );
-}
-
-function CaseList({ label, ids }: { label: string; ids: string[] }) {
-  return (
-    <div className="evaluation-change">
-      <dt>
-        {label} <small>{ids.length}</small>
-      </dt>
-      <dd>{ids.length === 0 ? "None" : ids.join(", ")}</dd>
-    </div>
-  );
-}
-
-function RunComparisonView({
-  run,
-  cases,
-  comparison,
-}: {
-  run: EvaluationRun;
-  cases: EvaluationCase[];
-  comparison: ComparisonState;
-}) {
-  const { candidates, selectedId, onSelect, previous } = comparison;
-  const earlier = candidates.find((other) => other.id === selectedId) ?? null;
-  return (
-    <section className="evaluation-compare" aria-label="Since an earlier run">
-      <div className="evaluation-compare-heading">
-        <h3 className="evaluation-section-heading">Since an earlier run</h3>
-        <label>
-          Compare with{" "}
-          <select
-            value={selectedId ?? ""}
-            onChange={(event) => onSelect(event.target.value || null)}
-          >
-            <option value="">Nothing</option>
-            {candidates.map((other) => (
-              <option key={other.id} value={other.id}>
-                {other.label} · {dateLabel(other.startedAt)}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      {selectedId === null || previous === null ? (
-        <p className="evaluation-note">
-          Pick an earlier run to see which cases got better or worse.
-        </p>
-      ) : previous.state === "loading" ? (
-        <LoadingLine label="Opening the earlier run" />
-      ) : previous.state === "failed" ? (
-        <p className="evaluation-error" role="alert">
-          {previous.message}
-        </p>
-      ) : (
-        <ComparisonResult
-          run={run}
-          earlier={earlier ?? previous.value.run}
-          cases={cases}
-          previousCases={previous.value.cases}
-        />
-      )}
-    </section>
-  );
-}
-
-export function ComparisonResult({
-  run,
-  earlier,
-  cases,
-  previousCases,
-}: {
-  run: EvaluationRun;
-  earlier: EvaluationRun;
-  cases: EvaluationCase[];
-  previousCases: EvaluationCase[];
-}) {
-  const result = compareRuns(cases, previousCases);
-  return (
-    <>
-      {settingsDiffer(run, earlier) && (
-        <p className="evaluation-note">
-          The assistant&rsquo;s setup or the model changed between these runs (
-          {earlier.label}
-          {earlier.modelName ? `, ${earlier.modelName}` : ""} then; {run.label}
-          {run.modelName ? `, ${run.modelName}` : ""} now). Read the difference
-          with that in mind.
-        </p>
-      )}
-      <dl className="evaluation-changes">
-        <CaseList label="Better now" ids={result.better} />
-        <CaseList label="Worse now" ids={result.worse} />
-        <CaseList label="Still not passing" ids={result.stillFailing} />
-        {result.newCases.length > 0 && (
-          <CaseList label="New this time" ids={result.newCases} />
-        )}
-        {result.droppedCases.length > 0 && (
-          <CaseList label="No longer tested" ids={result.droppedCases} />
-        )}
-      </dl>
-    </>
   );
 }
 
@@ -650,6 +782,9 @@ function CaseRow({
           {testCase.caseId}
           {showRepeat && <small> run {testCase.repeat}</small>}
         </button>
+        {testCase.request && (
+          <span className="check-request">{testCase.request}</span>
+        )}
         {testCase.tags.length > 0 && (
           <span className="evaluation-tags">
             {testCase.tags.map((tag) => (
@@ -660,7 +795,9 @@ function CaseRow({
           </span>
         )}
       </th>
-      <td title={testCase.family ?? undefined}>{skillOf(testCase) ?? "—"}</td>
+      <td title={testCase.family ?? undefined}>
+        {checkSkillOf(testCase) ?? "—"}
+      </td>
       <td>
         <span
           className={`evaluation-result ${testCase.success ? "pass" : "fail"}`}
@@ -683,6 +820,7 @@ function CaseRow({
         )}
       </td>
       <td>{latencyLabel(testCase.latencyMs)}</td>
+      <td>{tokensLabel(testCase.tokens)}</td>
     </tr>
   );
 }
@@ -703,6 +841,9 @@ export function EvaluationCaseView({
     <section className="evaluation-case" aria-label={testCase.caseId}>
       <header className="evaluation-case-header">
         <h2>{testCase.caseId}</h2>
+        {testCase.request && (
+          <q className="check-request">{testCase.request}</q>
+        )}
         <p>
           {[
             testCase.skill,
@@ -710,6 +851,12 @@ export function EvaluationCaseView({
             testCase.split,
             run.repeats > 1 ? `run ${testCase.repeat}` : null,
             latencyLabel(testCase.latencyMs),
+            testCase.tokens !== null
+              ? `${tokensLabel(testCase.tokens)} tokens`
+              : null,
+            testCase.drafts > 0
+              ? `${testCase.drafts} draft${testCase.drafts === 1 ? "" : "s"}`
+              : null,
           ]
             .filter(Boolean)
             .join(" · ")}

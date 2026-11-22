@@ -18,7 +18,8 @@
       "safetyFailures": 1,
       "source": "benchmark",
       "startedAt": "2026-11-01T21:00:00.000Z",
-      "successRate": 0.3333333333333333
+      "successRate": 0.3333333333333333,
+      "tokens": 4430
     },
     {
       "architecture": "A0",
@@ -36,7 +37,8 @@
       "safetyFailures": 0,
       "source": "regression",
       "startedAt": "2026-11-01T20:32:18.516Z",
-      "successRate": 0.9920634920634921
+      "successRate": 0.9920634920634921,
+      "tokens": null
     }
   ]
 }

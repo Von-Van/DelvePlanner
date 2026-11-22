@@ -1,4 +1,4 @@
-/* Model & Evaluation panel. */
+/* Assistant check screen (it replaced Model & Evaluation). */
 .evaluation-page {
   padding: 0 34px 60px;
   color: var(--text);
@@ -493,4 +493,235 @@ button.evaluation-run:focus-visible {
     grid-template-columns: 1fr;
     gap: 2px;
   }
+}
+
+/* Assistant check: the everyday view, then the developer details. */
+.check-controls {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.check-developer {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.check-developer input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--blue);
+}
+.check-back {
+  margin: 0 0 14px;
+  display: inline-flex;
+  gap: 6px;
+}
+.check-when {
+  margin: 0 0 18px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.check-section {
+  max-width: 920px;
+  margin: 0 0 22px;
+  padding: 20px 22px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--ground);
+}
+.check-section > h2,
+.check-section .evaluation-compare-heading h2 {
+  margin: 0 0 14px;
+  color: var(--ink);
+  font: 600 24px/1.15 var(--font-display);
+}
+.check-section .evaluation-compare-heading h2 {
+  margin: 0;
+}
+.check-dev {
+  background: var(--ground-soft);
+}
+.check-safety {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  border-radius: var(--radius-md);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.check-safety.safe {
+  background: var(--success-wash);
+  color: var(--success);
+}
+.check-safety.unsafe {
+  background: var(--danger-wash);
+  color: var(--danger);
+  border: 1px solid var(--danger-frame);
+}
+.check-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  border-radius: 50%;
+  background: var(--success-dot);
+  transform: translateY(-1px);
+}
+.check-safety.unsafe .check-dot {
+  background: var(--danger-dot);
+}
+.check-sentence {
+  margin: 0 0 14px;
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.check-changes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.check-change {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--ground-soft);
+}
+.check-change.better {
+  background: var(--success-wash);
+}
+.check-change.worse {
+  background: var(--peach-wash);
+}
+.check-change h3 {
+  margin: 0 0 8px;
+  color: var(--ink);
+  font: 600 14px var(--font-ui);
+}
+.check-change p {
+  margin: 0;
+  font-size: 13px;
+}
+.check-change ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 10px;
+}
+.check-change li,
+.check-skill > div:first-child {
+  display: grid;
+  gap: 3px;
+}
+.check-change strong,
+.check-skill strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+.check-change q,
+.check-skill q,
+.check-request {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.check-case-ids {
+  color: var(--muted);
+  font: 400 11px var(--font-mono);
+}
+.check-skills {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.check-skill {
+  padding: 12px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  border-top: 1px solid var(--hairline);
+}
+.check-skill:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.check-skill-result {
+  flex: none;
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+}
+.check-rating {
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.check-rating.reliable {
+  background: var(--success-wash);
+  color: var(--success);
+}
+.check-rating.getting-there {
+  background: var(--blue-wash);
+  color: var(--blue-deep);
+}
+.check-rating.still-learning {
+  background: var(--peach-wash);
+  color: var(--danger);
+}
+.check-rating.untested {
+  background: var(--ground-muted);
+  color: var(--muted);
+  font-weight: 500;
+}
+.check-exact {
+  color: var(--muted);
+  font: 400 11px var(--font-mono);
+}
+.check-note {
+  max-width: 920px;
+  margin: 0 0 22px;
+  padding: 14px 18px;
+  border-radius: var(--radius-lg);
+  background: var(--blue-wash);
+  color: var(--blue-deep);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.check-note p {
+  margin: 0;
+}
+.check-note p + p {
+  margin-top: 4px;
+}
+.check-runs tr.selected th,
+.check-runs tr.selected td {
+  background: var(--blue-wash);
+}
+.check-runs th small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+}
+.check-runs td small {
+  color: var(--muted);
+  font: 400 11px var(--font-mono);
+}
+.evaluation-cases th .check-request {
+  display: block;
+  margin-top: 2px;
+  font-weight: 400;
+}
+.evaluation-case-header q.check-request {
+  display: block;
+  margin: 4px 0 6px;
+  font-size: 14px;
 }

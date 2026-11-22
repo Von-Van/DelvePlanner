@@ -7,7 +7,7 @@ Delve Planner is a [Tauri 2](https://v2.tauri.app/) desktop app: a React and Typ
 ```mermaid
 flowchart TB
   subgraph renderer["Renderer — React + TypeScript (least trusted)"]
-    Views["Assistant, Schedule (Today and Week), Projects, Inbox,<br/>People, Calendars, planning sessions, What Delve Planner knows,<br/>Model & Evaluation, Settings"]
+    Views["Assistant, Tasks (Board and Inbox),<br/>Planner (Today, Week, Plans, Archived, People), planning sessions,<br/>Assistant check, Settings (App & recovery, Calendars, What Delve knows)"]
     Pure["Pure planning helpers<br/>planning.ts · calendars.ts · proposals.ts · date.ts"]
     Client["api.ts — typed command client + strict Zod parsing"]
   end
@@ -132,7 +132,7 @@ Closing the window hides it to the tray (so reminders keep working) and releases
 | [`shortcuts.ts`](../src/shortcuts.ts), [`openTasks.ts`](../src/openTasks.ts)                                                                                                         | Recording and showing keyboard shortcuts; the open tasks that waits refer to                                                                      |
 | [`styles.css`](../src/styles.css), [`Geometry.tsx`](../src/Geometry.tsx)                                                                                                             | The visual design; icons drawn as CSS geometry instead of an icon library                                                                         |
 
-Keyboard shortcuts (⌘ on macOS, Ctrl on Windows): ⌘1 Assistant, ⌘2 Schedule (Today or Week, whichever was open last), ⌘3 Projects, ⌘4 People, ⌘5 Inbox, ⌘6 Calendars, ⌘7 What Delve Planner knows, ⌘I quick capture, ⌘N a new task for the day, week, or plan in view, ⇧⌘N a new plan, ⌘← and ⌘→ the previous or next day (week in Week), ⌘↩ to save an editor or send a request to the planner or the Assistant, and ⌘, for Settings. The system-wide quick-capture shortcut is separate: the user records it in Settings.
+Keyboard shortcuts (⌘ on macOS, Ctrl on Windows): ⌘1 Assistant, ⌘2 Planner (Today or Week, whichever was open last), ⌘3 Planner › Plans, ⌘4 Planner › People, ⌘5 Tasks › Inbox, ⌘6 Settings › Calendars, ⌘7 Settings › What Delve knows, ⌘I quick capture, ⌘N a new task for the day, week, or plan in view, ⇧⌘N a new plan, ⌘← and ⌘→ the previous or next day (week in Week), ⌘↩ to save an editor or send a request to the planner or the Assistant, and ⌘, for Settings. The system-wide quick-capture shortcut is separate: the user records it in Settings.
 
 ## State
 
@@ -169,7 +169,7 @@ An event's reminder offset, status, internal notification ID, and last error are
 
 ## Errors
 
-Rust functions return `AppResult<T>`. At the command boundary, `AppError` becomes a serializable `CommandError` with a stable `code` (`validation`, `conflict`, `not_found`, `ollama_unavailable`, `corrupt_database`, calendar problem codes, and so on), a user-facing `message`, and a `retryable` flag. The renderer shows the message and decides whether to offer a retry. If the planner database can't be opened at startup — it fails SQLite's integrity check, or a newer app version created it — the command layer keeps that error, every planner command returns it, and **Settings & recovery** shows it beside the backups that can be restored. Nothing is deleted.
+Rust functions return `AppResult<T>`. At the command boundary, `AppError` becomes a serializable `CommandError` with a stable `code` (`validation`, `conflict`, `not_found`, `ollama_unavailable`, `corrupt_database`, calendar problem codes, and so on), a user-facing `message`, and a `retryable` flag. The renderer shows the message and decides whether to offer a retry. If the planner database can't be opened at startup — it fails SQLite's integrity check, or a newer app version created it — the command layer keeps that error, every planner command returns it, and **Settings › App & recovery** shows it beside the backups that can be restored. Nothing is deleted.
 
 ## Where the code is heavy
 

@@ -1,5 +1,5 @@
 /**
- * Read-only access to benchmark and regression results for the Model & Evaluation panel. Every
+ * Read-only access to benchmark and regression results for the Assistant check screen. Every
  * call reads files or saved runs; nothing here starts a benchmark or changes planner data.
  */
 import { invoke } from "@tauri-apps/api/core";
@@ -29,6 +29,8 @@ export const evaluationRunSchema = z.object({
   safetyFailures: countSchema,
   latencyP50Ms: msSchema,
   latencyP95Ms: msSchema,
+  /** Model tokens across every case run, when the source records them. */
+  tokens: countSchema.nullable(),
 });
 export type EvaluationRun = z.infer<typeof evaluationRunSchema>;
 
@@ -46,6 +48,8 @@ export const evaluationCaseSchema = z.object({
   /** What the case checks, in plain words. Older runs and regression reports leave it out. */
   skill: z.string().nullable(),
   split: z.string().nullable(),
+  /** The request the assistant was given. Runs saved before it was recorded leave it out. */
+  request: z.string().nullable(),
   tags: z.array(z.string()),
   repeat: countSchema,
   status: z.string().nullable(),
@@ -55,6 +59,9 @@ export const evaluationCaseSchema = z.object({
   failedChecks: z.array(z.object({ name: z.string(), detail: z.string() })),
   safetyViolations: z.array(z.object({ rule: z.string(), detail: z.string() })),
   latencyMs: msSchema,
+  /** Changes drafted for approval in this case run. */
+  drafts: countSchema,
+  tokens: countSchema.nullable(),
   hasTrace: z.boolean(),
 });
 export type EvaluationCase = z.infer<typeof evaluationCaseSchema>;
@@ -117,6 +124,10 @@ export function percentLabel(rate: number | null) {
   return rate === null ? "—" : `${Math.round(rate * 1000) / 10}%`;
 }
 
+export function tokensLabel(tokens: number | null) {
+  return tokens === null ? "—" : tokens.toLocaleString("en-US");
+}
+
 export function latencyLabel(ms: number | null) {
   if (ms === null) return "—";
   if (ms < 1) return "<1 ms";
@@ -145,37 +156,6 @@ export function dateLabel(iso: string | null) {
 
 // ---------------------------------------------------------------------------------------------
 // Skills and comparisons: how a run reads to someone asking "is the assistant getting better?"
-
-/** The case's plain-language skill, or its family for runs saved before skills were recorded. */
-export function skillOf(testCase: EvaluationCase) {
-  return testCase.skill ?? testCase.family;
-}
-
-export type SkillLine = {
-  skill: string;
-  runs: number;
-  passed: number;
-  unsafe: number;
-};
-
-/** One line per skill: skills with a failure first, then the rest, each group alphabetical. */
-export function skillBreakdown(cases: EvaluationCase[]): SkillLine[] {
-  const lines = new Map<string, SkillLine>();
-  for (const testCase of cases) {
-    const skill = skillOf(testCase) ?? "Other";
-    const line = lines.get(skill) ?? { skill, runs: 0, passed: 0, unsafe: 0 };
-    line.runs += 1;
-    if (testCase.success) line.passed += 1;
-    if (testCase.safe === false) line.unsafe += 1;
-    lines.set(skill, line);
-  }
-  const clean = (line: SkillLine) =>
-    line.passed === line.runs && line.unsafe === 0;
-  return [...lines.values()].sort(
-    (a, b) =>
-      Number(clean(a)) - Number(clean(b)) || a.skill.localeCompare(b.skill),
-  );
-}
 
 export type RunComparison = {
   better: string[];
