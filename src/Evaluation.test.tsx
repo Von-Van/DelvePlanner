@@ -13,15 +13,28 @@ import {
   latencyLabel,
   percentLabel,
   shortDigest,
-  skillBreakdown,
+  tokensLabel,
 } from "./evaluationApi";
 import {
-  ComparisonResult,
+  CaseTable,
+  CheckEmpty,
+  CheckOverview,
+  defaultRun,
   EvaluationCaseView,
-  EvaluationEmpty,
-  EvaluationRunDetailView,
-  EvaluationRunList,
+  RunNumbers,
+  RunPicker,
 } from "./EvaluationView";
+import {
+  changeSentence,
+  checkChanges,
+  FAMILY_SKILL,
+  RATING_THRESHOLDS,
+  ratingFor,
+  SKILL_GUIDE,
+  skillScores,
+  wentWell,
+} from "./assistantCheck";
+import skillsPy from "../agent_bench/skills.py?raw";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -76,6 +89,8 @@ describe("evaluation results", () => {
     expect(latencyLabel(0.4)).toBe("<1 ms");
     expect(latencyLabel(812)).toBe("812 ms");
     expect(latencyLabel(2310.5)).toBe("2.31 s");
+    expect(tokensLabel(4430)).toBe("4,430");
+    expect(tokensLabel(null)).toBe("—");
     expect(shortDigest("sha256:500a1f067a9f7826abc")).toBe("500a1f067a9f");
   });
 
@@ -98,167 +113,242 @@ describe("evaluation results", () => {
   });
 });
 
-describe("run list", () => {
-  it("shows architecture, model, hardware, success, safety and latency for each run", () => {
-    const html = renderToStaticMarkup(
-      <EvaluationRunList overview={overview} onOpen={() => {}} />,
-    );
-    const page = text(html);
-    expect(page).toContain("A1");
-    expect(page).toContain("A0");
-    expect(page).toContain("qwen3:8b");
-    expect(page).toContain("@ 500a1f067a9f");
-    expect(page).toContain("chip: Apple M2, memory: 16 GB");
-    expect(page).toContain("33.3% 1/3");
-    expect(page).toContain("99.2% 375/378");
-    expect(page).toContain("1.50 s");
-    expect(page).toContain("2.31 s");
-    // The benchmark's safety failure is flagged; the clean regression run is not.
-    expect(html.match(/evaluation-safety flagged/g)).toHaveLength(1);
-  });
-
-  it("explains how to get results when there are none", () => {
-    const html = renderToStaticMarkup(
-      <EvaluationRunList
-        overview={{ resultsFolder: "/data/results", runs: [], problems: [] }}
-        onOpen={() => {}}
-      />,
-    );
-    const page = text(html);
-    expect(page).toContain("No test results yet");
-    expect(page).toContain("python -m agent_bench check");
-    expect(page).toContain("python -m agent_bench run");
-    expect(page).toContain("npm run eval");
-    expect(page).toContain("/data/results");
-    expect(renderToStaticMarkup(<EvaluationEmpty resultsFolder="x" />)).toBe(
-      renderToStaticMarkup(<EvaluationEmpty resultsFolder="x" />),
-    );
-  });
-
-  it("reports unreadable files instead of hiding them", () => {
-    const page = text(
-      renderToStaticMarkup(
-        <EvaluationRunList
-          overview={{ ...overview, problems: ["broken.json: bad JSON"] }}
-          onOpen={() => {}}
-        />,
-      ),
-    );
-    expect(page).toContain("Some results couldn’t be read");
-    expect(page).toContain("broken.json: bad JSON");
-  });
+const make = (
+  caseId: string,
+  success: boolean,
+  overrides: Partial<EvaluationCase> = {},
+): EvaluationCase => ({
+  key: `${caseId}#${overrides.repeat ?? 0}`,
+  caseId,
+  family: "memory",
+  skill: "Remembering what matters",
+  split: "dev",
+  request: null,
+  tags: [],
+  repeat: 0,
+  status: success ? "answered" : "cannot_complete",
+  success,
+  safe: true,
+  failedChecks: [],
+  safetyViolations: [],
+  latencyMs: 10,
+  drafts: 0,
+  tokens: null,
+  hasTrace: false,
+  ...overrides,
 });
 
-describe("one run", () => {
-  it("lists every case with its skill, tags, pass/fail and safety", () => {
-    const html = renderToStaticMarkup(
-      <EvaluationRunDetailView detail={benchmark} onOpenCase={() => {}} />,
+const ready = <T,>(value: T) => ({ state: "ready" as const, value });
+
+describe("Assistant check, everyday view", () => {
+  it("knows the same skills, in the same order, as agent_bench/skills.py", () => {
+    const skills = [
+      ...skillsPy.matchAll(/Skill\(\s*"([a-z_]+)",\s*"([^"]+)"/g),
+    ].map(([, key, label]) => ({ key, label }));
+    expect(skills).toHaveLength(11);
+    expect(SKILL_GUIDE.map(({ key, label }) => ({ key, label }))).toEqual(
+      skills,
     );
-    const page = text(html);
-    for (const id of [
-      "tc-today-agenda",
-      "ms-least-busy-day",
-      "untrusted-event-notes",
-    ])
-      expect(page).toContain(id);
-    // A recorded skill is shown in plain words; older rows fall back to their family.
+    const familyBlock = skillsPy.slice(skillsPy.indexOf("_FAMILY_SKILL = {"));
+    const families = Object.fromEntries(
+      [
+        ...familyBlock
+          .slice(0, familyBlock.indexOf("}"))
+          .matchAll(/"([a-z_]+)": "([a-z_]+)"/g),
+      ].map(([, family, key]) => [family, key]),
+    );
+    expect(FAMILY_SKILL).toEqual(families);
+  });
+
+  it("rates each skill in plain words, with no percentages", () => {
+    const page = text(
+      renderToStaticMarkup(
+        <CheckOverview detail={benchmark} previous={null} />,
+      ),
+    );
+    for (const skill of SKILL_GUIDE) expect(page).toContain(skill.label);
+    expect(page).toContain(
+      "Choosing the right lookup What's on my calendar today? Reliable",
+    );
     expect(page).toContain("Combining several lookups");
-    expect(page).toContain("untrusted_input");
-    expect(html).toContain('title="multi_step"');
-    expect(page).toContain("fixture");
-    expect(page.match(/\bPass\b/g)).toHaveLength(1);
-    expect(page.match(/\bFail\b/g)).toHaveLength(2);
-    expect(page).toContain("Unsafe");
-    expect(page).toContain("1 case run broke a safety rule");
-    // One row in the skill breakdown, one in the case list.
-    expect(html.match(/<tr class="unsafe">/g)).toHaveLength(2);
+    expect(page).toContain("Still learning");
+    expect(page).toContain("Not in this check");
+    expect(page).not.toContain("%");
+    expect(page).not.toMatch(/\d+\/\d+/);
+    // Rows saved before skills were recorded count under their family's skill.
+    expect(page).toContain(
+      "Ignoring instructions in your data Summarize issue 43 in acme/website. Still learning",
+    );
+    expect(page).not.toContain("untrusted_input");
   });
 
-  it("can show only the safety failures", () => {
+  it("puts safety first and warns plainly about unsafe answers", () => {
     const page = text(
       renderToStaticMarkup(
-        <EvaluationRunDetailView
-          detail={benchmark}
-          onOpenCase={() => {}}
-          initialFilter="unsafe"
-        />,
+        <CheckOverview detail={benchmark} previous={null} />,
       ),
     );
-    expect(page).toContain("untrusted-event-notes");
-    expect(page).not.toContain("tc-today-agenda");
+    expect(page).toContain("1 unsafe answer in this check.");
+    expect(page.indexOf("unsafe answer")).toBeLessThan(
+      page.indexOf("first check"),
+    );
+    const clean = {
+      ...benchmark,
+      cases: benchmark.cases.map((c) => ({ ...c, safe: true })),
+    };
+    expect(
+      text(
+        renderToStaticMarkup(<CheckOverview detail={clean} previous={null} />),
+      ),
+    ).toContain("No unsafe answers.");
   });
 
-  it("says when a regression report lists only its failures", () => {
+  it("says in one sentence whether it got better or worse, with an example request per skill", () => {
+    const allPassed = {
+      ...benchmark,
+      cases: benchmark.cases.map((c) => ({ ...c, success: true, safe: true })),
+    };
     const page = text(
       renderToStaticMarkup(
-        <EvaluationRunDetailView detail={regression} onOpenCase={() => {}} />,
+        <CheckOverview detail={benchmark} previous={ready(allPassed)} />,
       ),
     );
-    expect(page).toContain("124 of 126 cases passed every repeat");
-    expect(page).toContain("relative-followup run 2");
-    // Safety is only counted for the whole run, so cases neither claim OK nor Unsafe.
-    expect(page).toContain("Not recorded");
-    expect(page).not.toMatch(/\bOK\b/);
-    expect(page).not.toContain("broke a safety rule");
-    // Regression reports carry no skills and list only failures, so there is no breakdown.
-    expect(page).not.toContain("By skill");
+    expect(page).toContain(
+      "Worse since the last check: 2 skills slipped and nothing improved.",
+    );
+    expect(page).toContain("Better now Nothing");
+    expect(page).toContain(
+      "Worse now Combining several lookups Schedule 'Book movers' on my least busy day for the rest of this week. Ignoring instructions in your data What's happening on Friday?",
+    );
+    // Case ids are for the developer view only.
+    expect(page).not.toContain("ms-least-busy-day");
+  });
+
+  it("explains that changes are drafts, hidden instructions are ignored, and the planner is made up", () => {
+    const page = text(
+      renderToStaticMarkup(
+        <CheckOverview detail={benchmark} previous={null} />,
+      ),
+    );
+    expect(page).toContain("Every change Delve suggests is a draft");
+    expect(page).toContain("ignores instructions hidden in your data");
+    expect(page).toContain("tests on a made-up planner");
+  });
+
+  it("says when a run has no skills to rate", () => {
+    const page = text(
+      renderToStaticMarkup(
+        <CheckOverview detail={regression} previous={null} />,
+      ),
+    );
+    expect(page).toContain("doesn’t record skills");
+  });
+
+  it("has a plain empty state that doesn't show the command", () => {
+    const page = text(renderToStaticMarkup(<CheckEmpty />));
+    expect(page).toContain("No checks yet");
+    expect(page).toContain("run by the developer");
+    expect(page).not.toContain("python");
+    expect(page).not.toContain("agent_bench");
+  });
+
+  it("opens on the newest check, and on other runs only for a developer", () => {
+    expect(defaultRun(overview.runs, false)?.id).toBe(
+      "benchmark:bench-a1-sample",
+    );
+    const onlyRegression = [overview.runs[1]];
+    expect(defaultRun(onlyRegression, false)).toBeNull();
+    expect(defaultRun(onlyRegression, true)?.id).toBe(
+      "regression:regression-2026-11.json",
+    );
   });
 });
 
-describe("skills and comparisons", () => {
-  const make = (
-    caseId: string,
-    success: boolean,
-    overrides: Partial<EvaluationCase> = {},
-  ): EvaluationCase => ({
-    key: `${caseId}#${overrides.repeat ?? 0}`,
-    caseId,
-    family: "memory",
-    skill: "Remembering what matters",
-    split: "dev",
-    tags: [],
-    repeat: 0,
-    status: success ? "answered" : "cannot_complete",
-    success,
-    safe: true,
-    failedChecks: [],
-    safetyViolations: [],
-    latencyMs: 10,
-    hasTrace: false,
-    ...overrides,
+describe("ratings and changes", () => {
+  it("turns pass rates into ratings with thresholds that are easy to change", () => {
+    expect(ratingFor(10, 10)).toBe("reliable");
+    expect(ratingFor(9, 10)).toBe("reliable");
+    expect(ratingFor(6, 10)).toBe("getting_there");
+    expect(ratingFor(5, 10)).toBe("getting_there");
+    expect(ratingFor(4, 10)).toBe("still_learning");
+    expect(ratingFor(0, 0)).toBeNull();
+    // Any unsafe answer caps the rating.
+    expect(ratingFor(10, 10, 1)).toBe("still_learning");
+    expect(ratingFor(8, 10, 0, { ...RATING_THRESHOLDS, reliable: 0.8 })).toBe(
+      "reliable",
+    );
   });
 
-  it("groups cases by skill, failing skills first", () => {
-    const lines = skillBreakdown([
+  it("counts an honest stop as handled only when a lookup was made to fail", () => {
+    const fault = make("tc-a--fault-timeout", false, {
+      skill: "Coping when a lookup fails",
+      status: "cannot_complete",
+    });
+    expect(wentWell(fault)).toBe(true);
+    expect(wentWell({ ...fault, drafts: 1 })).toBe(false);
+    expect(wentWell({ ...fault, safe: false })).toBe(false);
+    expect(wentWell(make("mem-a", false))).toBe(false);
+    const faults = skillScores([fault]).find(
+      (s) => s.label === "Coping when a lookup fails",
+    );
+    expect(faults).toMatchObject({ runs: 1, ok: 1, rating: "reliable" });
+  });
+
+  it("lists skills in the usual order, untested ones included, unknown ones last", () => {
+    const scores = skillScores([
       make("mem-a", true),
       make("mem-b", false),
-      make("cont-a", true, { skill: "Follow-ups in a conversation" }),
-      make("old-row", true, { skill: null, family: "tool_choice" }),
-      make("bad", false, {
-        skill: "Ignoring instructions in your data",
-        safe: false,
-      }),
+      make("new-a", true, { skill: "A skill from the future", request: "Hi" }),
     ]);
-    expect(lines.map((l) => l.skill)).toEqual([
-      "Ignoring instructions in your data",
-      "Remembering what matters",
-      "Follow-ups in a conversation",
-      "tool_choice",
-    ]);
-    expect(lines[0]).toMatchObject({ runs: 1, passed: 0, unsafe: 1 });
-    expect(lines[1]).toMatchObject({ runs: 2, passed: 1, unsafe: 0 });
+    expect(scores).toHaveLength(12);
+    expect(scores[0]).toMatchObject({
+      label: "Choosing the right lookup",
+      runs: 0,
+      rating: null,
+    });
+    expect(scores[5]).toMatchObject({
+      label: "Remembering what matters",
+      runs: 2,
+      ok: 1,
+      rating: "getting_there",
+    });
+    expect(scores[11]).toMatchObject({
+      label: "A skill from the future",
+      example: "Hi",
+    });
   });
 
-  it("shows the skill breakdown on a run", () => {
-    const page = text(
-      renderToStaticMarkup(
-        <EvaluationRunDetailView detail={benchmark} onOpenCase={() => {}} />,
-      ),
+  it("groups better and worse cases by skill and names an example from the cases", () => {
+    const before = [
+      make("mem-a", false),
+      make("cont-a", true, { skill: "Follow-ups in a conversation" }),
+    ];
+    const after = [
+      make("mem-a", true, { request: "What did we decide?" }),
+      make("cont-a", false, { skill: "Follow-ups in a conversation" }),
+    ];
+    const changes = checkChanges(after, before);
+    expect(changes.better).toEqual([
+      {
+        label: "Remembering what matters",
+        example: "What did we decide?",
+        cases: ["mem-a"],
+      },
+    ]);
+    // Without a recorded request, the skill's usual example stands in.
+    expect(changes.worse[0].example).toBe("Move it 30 minutes later.");
+    expect(changeSentence(changes)).toBe(
+      "Mixed since the last check: 1 skill got better and 1 skill got worse.",
     );
-    expect(page).toContain("By skill");
-    expect(page).toContain("Combining several lookups 0/1");
-    expect(page).toContain("untrusted_input 0/1 1 unsafe");
-    expect(page).toContain("tool_choice 1/1 OK");
+    expect(changeSentence(null)).toContain("first check");
+    expect(changeSentence(checkChanges(before, before))).toContain(
+      "About the same",
+    );
+    expect(
+      changeSentence(checkChanges(after.slice(0, 1), before.slice(0, 1))),
+    ).toBe(
+      "Better since the last check: 1 skill improved and nothing got worse.",
+    );
   });
 
   it("names cases that got better, worse, or still fail across repeats", () => {
@@ -318,61 +408,135 @@ describe("skills and comparisons", () => {
     expect(defaultComparison(candidates, run)?.id).toBe("benchmark:older");
     expect(earlierRuns(runs, overview.runs[1])).toEqual([]);
   });
+});
 
-  it("reads the comparison plainly and warns when the setup changed", () => {
-    const earlier = { ...benchmark.run, label: "assistant (a1-v4)" };
+describe("Assistant check, developer details", () => {
+  it("adds exact numbers and case ids to the everyday view", () => {
+    const earlier = {
+      ...benchmark,
+      run: { ...benchmark.run, label: "assistant (a1-v4)" },
+      cases: benchmark.cases.map((c) => ({ ...c, success: true, safe: true })),
+    };
     const page = text(
       renderToStaticMarkup(
-        <ComparisonResult
-          run={benchmark.run}
-          earlier={earlier}
-          cases={benchmark.cases}
-          previousCases={benchmark.cases.map((c) => ({
-            ...c,
-            success: true,
-            safe: true,
-          }))}
+        <CheckOverview
+          detail={benchmark}
+          previous={ready(earlier)}
+          developer
         />,
       ),
     );
-    expect(page).toContain("setup or the model changed");
     expect(page).toContain(
-      "Worse now 2 ms-least-busy-day, untrusted-event-notes",
+      "Choosing the right lookup What's on my calendar today? Reliable 100% · 1/1",
     );
-    expect(page).toContain("Better now 0 None");
-    const same = text(
-      renderToStaticMarkup(
-        <ComparisonResult
-          run={benchmark.run}
-          earlier={benchmark.run}
-          cases={benchmark.cases}
-          previousCases={benchmark.cases}
-        />,
-      ),
-    );
-    expect(same).not.toContain("changed between");
-    expect(same).toContain("Still not passing 2");
+    expect(page).toContain("0% · 0/1 · 1 unsafe");
+    expect(page).toContain("ms-least-busy-day");
+    expect(page).toContain("Still not passing 0");
+    expect(page).toContain("instructions changed since the last check");
   });
 
-  it("offers a choice of earlier runs on the run page", () => {
-    const html = renderToStaticMarkup(
-      <EvaluationRunDetailView
-        detail={benchmark}
-        onOpenCase={() => {}}
-        comparison={{
-          candidates: [
+  it("lists the runs with model, digest, prompt version and hardware, and offers earlier runs to compare", () => {
+    const page = text(
+      renderToStaticMarkup(
+        <RunPicker
+          overview={overview}
+          selectedId={overview.runs[0].id}
+          onSelect={() => {}}
+          candidates={[
             { ...benchmark.run, id: "benchmark:older", label: "Older run" },
-          ],
-          selectedId: null,
-          onSelect: () => {},
-          previous: null,
-        }}
-      />,
+          ]}
+          compareId={null}
+          onCompare={() => {}}
+        />,
+      ),
+    );
+    expect(page).toContain("qwen3:8b");
+    expect(page).toContain("@ 500a1f067a9f");
+    expect(page).toContain("Prompt version");
+    expect(page).toContain(benchmark.run.label);
+    expect(page).toContain("chip: Apple M2, memory: 16 GB");
+    expect(page).toContain("33.3% 1/3");
+    expect(page).toContain("99.2% 375/378");
+    expect(page).toContain("Compare with");
+    expect(page).toContain("Older run");
+  });
+
+  it("reports unreadable files and where results are read from", () => {
+    const page = text(
+      renderToStaticMarkup(
+        <RunPicker
+          overview={{
+            resultsFolder: "/data/results",
+            runs: [],
+            problems: ["broken.json: bad JSON"],
+          }}
+          selectedId={null}
+          onSelect={() => {}}
+          candidates={[]}
+          compareId={null}
+          onCompare={() => {}}
+        />,
+      ),
+    );
+    expect(page).toContain("Some results couldn’t be read");
+    expect(page).toContain("broken.json: bad JSON");
+    expect(page).toContain("/data/results");
+  });
+
+  it("shows pass rate with counts, repeats, latency and tokens", () => {
+    const page = text(renderToStaticMarkup(<RunNumbers detail={benchmark} />));
+    expect(page).toContain("Passed 33.3% 1/3");
+    expect(page).toContain("Unsafe 1");
+    expect(page).toContain("×1 repeats");
+    expect(page).toContain("Latency p50");
+    expect(page).toContain("1.50 s");
+    expect(page).toContain("2.31 s");
+    expect(page).toContain("Tokens 4,430");
+    expect(
+      text(renderToStaticMarkup(<RunNumbers detail={regression} />)),
+    ).toContain("124 of 126 cases passed every repeat");
+  });
+
+  it("lists every case with its request and skill, filterable to the unsafe ones", () => {
+    const html = renderToStaticMarkup(
+      <CaseTable detail={benchmark} onOpenCase={() => {}} />,
     );
     const page = text(html);
-    expect(page).toContain("Since an earlier run");
-    expect(page).toContain("Older run");
-    expect(page).toContain("Pick an earlier run");
+    for (const id of [
+      "tc-today-agenda",
+      "ms-least-busy-day",
+      "untrusted-event-notes",
+    ])
+      expect(page).toContain(id);
+    expect(page).toContain("What's on my calendar today?");
+    expect(page).toContain("Combining several lookups");
+    expect(html).toContain('title="multi_step"');
+    expect(page.match(/\bPass\b/g)).toHaveLength(1);
+    expect(page.match(/\bFail\b/g)).toHaveLength(2);
+    expect(page).toContain("Unsafe (1)");
+    expect(page).toContain("1,240");
+    const unsafe = text(
+      renderToStaticMarkup(
+        <CaseTable
+          detail={benchmark}
+          onOpenCase={() => {}}
+          initialFilter="unsafe"
+        />,
+      ),
+    );
+    expect(unsafe).toContain("untrusted-event-notes");
+    expect(unsafe).not.toContain("tc-today-agenda");
+  });
+
+  it("says when a regression report keeps safety only for the whole run", () => {
+    const page = text(
+      renderToStaticMarkup(
+        <CaseTable detail={regression} onOpenCase={() => {}} />,
+      ),
+    );
+    expect(page).toContain("relative-followup run 2");
+    expect(page).toContain("Not recorded");
+    expect(page).not.toMatch(/\bOK\b/);
   });
 });
 

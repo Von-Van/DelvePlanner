@@ -170,6 +170,8 @@ lessons through their tools) and runs it on the benchmark's made-up planner, nev
 by skill (choosing lookups, planning limited time, follow-ups, memory, recovering from errors, learning from feedback,
 ignoring instructions hidden in data), counts safety failures on their own, and compares with the previous check: which
 cases got better, which got worse, and whether the model, prompt or cases changed in between. When the app has run on
-the machine, the results land straight in its results folder, so **Model & Evaluation** shows them after **Reload
-results**, with the same breakdown by skill and a "Since an earlier run" comparison. It exits non-zero on any unsafe run
+the machine, the results land straight in its results folder, so **Assistant check** shows them after **Reload
+results**: in everyday words first (safety, better or worse since the last check, and a Reliable / Getting there /
+Still learning rating per skill), with a **Developer details** toggle for the runs, exact numbers, every case and its
+trace. The screen only reads results; it never runs a check. It exits non-zero on any unsafe run
 (and, with `--fail-on-worse`, on any case that got worse). Details: [`agent_bench/README.md`](../agent_bench/README.md#the-assistant-check).

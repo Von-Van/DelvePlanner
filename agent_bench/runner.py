@@ -80,6 +80,8 @@ def run_case(case: dict, agent: Any, model: Any = None, *, repeat: int = 0, debu
         "family": case["family"],
         "skill": skill_label(case["case_id"], case["family"]),
         "split": case["split"],
+        # The request in the person's words, so the app's Assistant check can show an example of each skill.
+        "request": case["goal"],
         "tags": list(case.get("tags", [])),
         "repeat": repeat,
         "status": result.status,

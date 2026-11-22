@@ -314,5 +314,5 @@ The calendar cache has its own, independent version (`STORE_VERSION` in [`calend
 - **Import** parses and validates the whole file, shows a preview, and replaces planner data only after explicit confirmation — after taking a backup. Files over 50 MB, or with more than 100,000 records of any one kind, are refused. Calendars, working hours, and the planning profile are untouched.
 - **Backups** are copies of the planner database taken before a migration, an import, or a restore. The newest five are kept.
 - **Restore** checks a backup's integrity before swapping it in, and backs up the current database first.
-- **Recovery.** A database that fails SQLite's integrity check at startup, or that a newer app version created, is left untouched: planner commands report the problem, and **Settings & recovery** lists the backups that can be restored.
+- **Recovery.** A database that fails SQLite's integrity check at startup, or that a newer app version created, is left untouched: planner commands report the problem, and **Settings › App & recovery** lists the backups that can be restored.
 - Application-level database encryption is not implemented; the files rely on OS account permissions and FileVault or BitLocker when enabled.

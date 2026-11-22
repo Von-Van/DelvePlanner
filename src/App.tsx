@@ -102,7 +102,7 @@ import {
 } from "./planning";
 import { PlanTodayView, PlanWeekView } from "./PlanningViews";
 import { PlansView } from "./PlansView";
-import { PlanTab, PlanView } from "./PlanView";
+import { PlanView } from "./PlanView";
 import { AppSettings } from "./AppSettings";
 import { modelStatusLine } from "./modelStatus";
 import { RailIcon, RailIconName } from "./RailIcons";
@@ -118,78 +118,17 @@ import {
   commandKey,
   commandShortcutText,
   isTextEntry,
-  SectionShortcut,
   sectionShortcutKey,
   sectionShortcuts,
 } from "./shortcuts";
 import { WeekView } from "./WeekView";
-
-/** The tabs of the Settings page. */
-type SettingsTab = "app" | "calendars" | "knowledge";
-
-type View =
-  | { kind: "assistant" }
-  | { kind: "tasks" }
-  | { kind: "inbox" }
-  | { kind: "settings"; tab: SettingsTab }
-  | { kind: "evaluation" }
-  | { kind: "today" }
-  | { kind: "week" }
-  | { kind: "plan-week" }
-  | { kind: "plan-today" }
-  | { kind: "plans"; archived: boolean }
-  | { kind: "plan"; planId: string; tab: PlanTab }
-  | { kind: "people" };
-
-/** The sidebar's places: every view belongs to one of them. */
-type Area = "assistant" | "tasks" | "planner" | "check" | "settings";
-
-function areaOf(view: View): Area {
-  switch (view.kind) {
-    case "assistant":
-      return "assistant";
-    case "tasks":
-    case "inbox":
-      return "tasks";
-    case "today":
-    case "week":
-    case "plan-today":
-    case "plan-week":
-    case "plans":
-    case "plan":
-    case "people":
-      return "planner";
-    case "evaluation":
-      return "check";
-    case "settings":
-      return "settings";
-  }
-}
-
-/** Where a number shortcut or a main rail link goes. */
-function sectionView(
-  section: SectionShortcut,
-  scheduleView: "today" | "week",
-): View {
-  switch (section) {
-    case "assistant":
-      return { kind: "assistant" };
-    case "schedule":
-      return { kind: scheduleView };
-    case "projects":
-      return { kind: "plans", archived: false };
-    case "people":
-      return { kind: "people" };
-    case "inbox":
-      return { kind: "inbox" };
-    case "calendars":
-      return { kind: "settings", tab: "calendars" };
-    case "knowledge":
-      return { kind: "settings", tab: "knowledge" };
-  }
-}
-
-const calendarsView: View = { kind: "settings", tab: "calendars" };
+import {
+  areaOf,
+  calendarsView,
+  sectionView,
+  SettingsTab,
+  View,
+} from "./navigation";
 
 type TaskEditorState = { task?: Task; defaults?: Partial<TaskInput> };
 

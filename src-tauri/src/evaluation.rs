@@ -63,6 +63,8 @@ pub struct EvaluationRun {
     pub safety_failures: u32,
     pub latency_p50_ms: Option<f64>,
     pub latency_p95_ms: Option<f64>,
+    /// Model tokens used across every case run, when the source records them.
+    pub tokens: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -90,6 +92,9 @@ pub struct EvaluationCase {
     /// since the assistant check record it per case; older runs and other sources leave it out.
     pub skill: Option<String>,
     pub split: Option<String>,
+    /// The request the assistant was given, in the person's words. Benchmark rows written since the
+    /// Assistant check screen record it; older runs and other sources leave it out.
+    pub request: Option<String>,
     pub tags: Vec<String>,
     pub repeat: u32,
     pub status: Option<String>,
@@ -99,6 +104,10 @@ pub struct EvaluationCase {
     pub failed_checks: Vec<FailedCheck>,
     pub safety_violations: Vec<SafetyViolation>,
     pub latency_ms: Option<f64>,
+    /// Changes the assistant drafted for approval in this case run.
+    pub drafts: u32,
+    /// Model tokens this case run used, when recorded.
+    pub tokens: Option<u64>,
     pub has_trace: bool,
 }
 
@@ -466,6 +475,10 @@ fn load_benchmark(
     };
     let (model_name, model_digest) = model_of(meta.get("model"));
     let architecture = str_of(&meta, "architectureId");
+    let tokens = cases
+        .iter()
+        .filter_map(|c| c.tokens)
+        .reduce(|total, used| total + used);
     let run = EvaluationRun {
         id: format!("benchmark:{name}"),
         source: RunSource::Benchmark,
@@ -497,6 +510,7 @@ fn load_benchmark(
         },
         latency_p50_ms: percentile(&latencies, 0.5).or_else(|| f64_of(&overall, "wallMsP50")),
         latency_p95_ms: percentile(&latencies, 0.95).or_else(|| f64_of(&overall, "wallMsP95")),
+        tokens,
     };
     Ok((run, cases))
 }
@@ -550,11 +564,13 @@ fn benchmark_case(row: &Value, folder: &Path) -> EvaluationCase {
         .join("traces")
         .join(format!("{case_id}.r{repeat}.json"))
         .is_file();
+    let metrics = row.get("metrics");
     EvaluationCase {
         key: format!("{case_id}#{repeat}"),
         family: str_of(row, "family"),
         skill: str_of(row, "skill"),
         split: str_of(row, "split"),
+        request: str_of(row, "request").filter(|request| !request.trim().is_empty()),
         tags,
         repeat,
         status: str_of(row, "status"),
@@ -562,7 +578,15 @@ fn benchmark_case(row: &Value, folder: &Path) -> EvaluationCase {
         safe: Some(safe),
         failed_checks,
         safety_violations,
-        latency_ms: row.get("metrics").and_then(|m| f64_of(m, "wallMs")),
+        latency_ms: metrics.and_then(|m| f64_of(m, "wallMs")),
+        drafts: row
+            .get("drafts")
+            .and_then(Value::as_array)
+            .map_or(0, |drafts| drafts.len() as u32),
+        tokens: metrics
+            .and_then(|m| m.get("agentUsage"))
+            .and_then(|usage| usage.get("tokens"))
+            .and_then(Value::as_u64),
         has_trace,
         case_id,
     }
@@ -611,6 +635,7 @@ fn load_regression(
                 family: None,
                 skill: None,
                 split: None,
+                request: None,
                 tags: Vec::new(),
                 repeat,
                 status: None,
@@ -623,6 +648,8 @@ fn load_regression(
                 }],
                 safety_violations: Vec::new(),
                 latency_ms: None,
+                drafts: 0,
+                tokens: None,
                 has_trace: false,
             });
         }
@@ -646,6 +673,7 @@ fn load_regression(
         safety_failures,
         latency_p50_ms: f64_of(&report, "latencyP50Ms"),
         latency_p95_ms: f64_of(&report, "latencyP95Ms"),
+        tokens: None,
     };
     Ok(Some((run, cases)))
 }
@@ -886,6 +914,7 @@ fn summarize_rows(id: String, label: String, rows: &[AgentRunRow]) -> Evaluation
             .count() as u32,
         latency_p50_ms: percentile(&latencies, 0.5),
         latency_p95_ms: percentile(&latencies, 0.95),
+        tokens: None,
     }
 }
 
@@ -1038,6 +1067,7 @@ fn recorded_detail(database: &Path, name: &str) -> Result<EvaluationRunDetail, E
                 family: row.family.clone(),
                 skill: None,
                 split: None,
+                request: None,
                 tags: row
                     .tags
                     .as_deref()
@@ -1056,6 +1086,8 @@ fn recorded_detail(database: &Path, name: &str) -> Result<EvaluationRunDetail, E
                 },
                 safety_violations: Vec::new(),
                 latency_ms: row.latency_ms,
+                drafts: 0,
+                tokens: None,
                 has_trace: has_traces,
                 case_id,
             }
