@@ -50,7 +50,6 @@ import {
 import { CalendarsView } from "./CalendarsView";
 import {
   dayLabel,
-  dayMonthShort,
   localTimeZone,
   offsetDay,
   timeLabel,
@@ -81,20 +80,19 @@ import { useAssistantActivity } from "./useAssistantActivity";
 import { HeadsUp, headsUpApi } from "./headsUpApi";
 import { EventEditor } from "./EventEditor";
 import { ensureNotificationPermission, reminderShortLabel } from "./events";
-import { Glyph, LoadingLine, Mark, MarkShape } from "./Geometry";
+import { Glyph, LoadingLine, Mark } from "./Geometry";
 import { InboxConversionKind, InboxView, QuickCapture } from "./InboxView";
 import { PlannerCard } from "./PlannerCard";
 import { proposalEnablesReminder, withEdits } from "./proposals";
 import { Onboarding, onboardingStorageKey } from "./Onboarding";
 import { PeopleView } from "./PeopleView";
-import { PlanChip, PlanDot } from "./PlanControls";
+import { PlanChip } from "./PlanControls";
 import { PlanEditor } from "./PlanEditor";
 import {
   inWeek,
   matchesPlanFilter,
   plural,
   newTask,
-  paddedCount,
   planColor,
   PlanFilter,
   planningPrompt,
@@ -105,7 +103,9 @@ import {
 import { PlanTodayView, PlanWeekView } from "./PlanningViews";
 import { PlansView } from "./PlansView";
 import { PlanTab, PlanView } from "./PlanView";
-import { SettingsModal } from "./SettingsModal";
+import { AppSettings } from "./AppSettings";
+import { modelStatusLine } from "./modelStatus";
+import { RailIcon, RailIconName } from "./RailIcons";
 import { TaskEditor } from "./TaskEditor";
 import { TaskRow } from "./TaskRow";
 import { useHeadingFocus } from "./useHeadingFocus";
@@ -124,12 +124,14 @@ import {
 } from "./shortcuts";
 import { WeekView } from "./WeekView";
 
+/** The tabs of the Settings page. */
+type SettingsTab = "app" | "calendars" | "knowledge";
+
 type View =
   | { kind: "assistant" }
   | { kind: "tasks" }
   | { kind: "inbox" }
-  | { kind: "calendars" }
-  | { kind: "knowledge" }
+  | { kind: "settings"; tab: SettingsTab }
   | { kind: "evaluation" }
   | { kind: "today" }
   | { kind: "week" }
@@ -139,26 +141,28 @@ type View =
   | { kind: "plan"; planId: string; tab: PlanTab }
   | { kind: "people" };
 
-/** The three main areas; every view belongs to one, or to the secondary places below them. */
-type Area = "assistant" | "tasks" | "schedule" | "projects" | "other";
+/** The sidebar's places: every view belongs to one of them. */
+type Area = "assistant" | "tasks" | "planner" | "check" | "settings";
 
 function areaOf(view: View): Area {
   switch (view.kind) {
     case "assistant":
       return "assistant";
     case "tasks":
+    case "inbox":
       return "tasks";
     case "today":
     case "week":
     case "plan-today":
     case "plan-week":
-      return "schedule";
     case "plans":
     case "plan":
     case "people":
-      return "projects";
-    default:
-      return "other";
+      return "planner";
+    case "evaluation":
+      return "check";
+    case "settings":
+      return "settings";
   }
 }
 
@@ -179,11 +183,13 @@ function sectionView(
     case "inbox":
       return { kind: "inbox" };
     case "calendars":
-      return { kind: "calendars" };
+      return { kind: "settings", tab: "calendars" };
     case "knowledge":
-      return { kind: "knowledge" };
+      return { kind: "settings", tab: "knowledge" };
   }
 }
+
+const calendarsView: View = { kind: "settings", tab: "calendars" };
 
 type TaskEditorState = { task?: Task; defaults?: Partial<TaskInput> };
 
@@ -304,7 +310,6 @@ export default function App() {
   const [isThinking, setIsThinking] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
   const [appliedProposals, setAppliedProposals] = useState(0);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [restoredDataVersion, setRestoredDataVersion] = useState(0);
   const [onboardingOpen, setOnboardingOpen] = useState(() => {
     try {
@@ -319,6 +324,7 @@ export default function App() {
   const peopleHeading = useRef<HTMLHeadingElement>(null);
   const inboxHeading = useRef<HTMLHeadingElement>(null);
   const calendarsHeading = useRef<HTMLHeadingElement>(null);
+  const settingsHeading = useRef<HTMLHeadingElement>(null);
   const knowledgeHeading = useRef<HTMLHeadingElement>(null);
   const evaluationHeading = useRef<HTMLHeadingElement>(null);
   const tasksHeading = useRef<HTMLHeadingElement>(null);
@@ -338,6 +344,11 @@ export default function App() {
   useHeadingFocus(weekHeading, focusToken, view.kind === "week");
   useHeadingFocus(inboxHeading, focusToken, view.kind === "inbox");
   useHeadingFocus(tasksHeading, focusToken, view.kind === "tasks");
+  useHeadingFocus(
+    settingsHeading,
+    focusToken,
+    view.kind === "settings" && view.tab === "app",
+  );
 
   // Calendar and capacity trouble never blocks the planner's own data from showing.
   const refreshCalendarDay = useCallback(async () => {
@@ -549,7 +560,7 @@ export default function App() {
       }
       if (key === "," && !event.shiftKey) {
         event.preventDefault();
-        setSettingsOpen(true);
+        navigate({ kind: "settings", tab: "app" });
         return;
       }
       if (key === "n") {
@@ -1059,7 +1070,7 @@ export default function App() {
 
   function followAttention(target: AttentionTarget) {
     if (target === "calendars") {
-      navigate({ kind: "calendars" });
+      navigate(calendarsView);
       return;
     }
     if (target !== "plan-week") setDay(today);
@@ -1068,9 +1079,10 @@ export default function App() {
     navigate({ kind: target });
   }
 
-  const scheduleTabs = (
+  // Planner: today's schedule and the projects, as one place with section tabs.
+  const plannerTabs = (
     <SectionTabs
-      label="Schedule"
+      label="Planner"
       tabs={[
         {
           label: "Today",
@@ -1082,15 +1094,8 @@ export default function App() {
           active: view.kind === "week",
           onSelect: () => navigate({ kind: "week" }),
         },
-      ]}
-    />
-  );
-  const projectTabs = (
-    <SectionTabs
-      label="Projects"
-      tabs={[
         {
-          label: "Active",
+          label: "Plans",
           active: view.kind === "plans" && !view.archived,
           onSelect: () => navigate({ kind: "plans", archived: false }),
           count: activePlans.length,
@@ -1110,6 +1115,44 @@ export default function App() {
       ]}
     />
   );
+  // Tasks: what the assistant is doing for you, and what you've captured for later.
+  const taskTabs = (
+    <SectionTabs
+      label="Tasks"
+      tabs={[
+        {
+          label: "Board",
+          active: view.kind === "tasks",
+          onSelect: () => navigate({ kind: "tasks" }),
+        },
+        {
+          label: "Inbox",
+          active: view.kind === "inbox",
+          onSelect: () => navigate({ kind: "inbox" }),
+          count: inbox.length,
+        },
+      ]}
+    />
+  );
+  const settingsTab = view.kind === "settings" ? view.tab : null;
+  const settingsTabs = (
+    <SectionTabs
+      label="Settings"
+      tabs={(
+        [
+          ["app", "App & recovery"],
+          ["calendars", "Calendars"],
+          ["knowledge", `What ${appName} knows`],
+        ] as [SettingsTab, string][]
+      ).map(([tab, label]) => ({
+        label,
+        active: settingsTab === tab,
+        onSelect: () => navigate({ kind: "settings", tab }),
+        count: tab === "calendars" ? calendars.length : undefined,
+      }))}
+    />
+  );
+  const model = modelStatusLine(status);
 
   const visibleDays = useMemo(
     () => Array.from({ length: 7 }, (_, index) => offsetDay(day, index - 3)),
@@ -1158,7 +1201,7 @@ export default function App() {
   const navLink = (
     target: View,
     label: string,
-    mark: { shape: MarkShape; size?: number; dashed?: boolean },
+    icon: RailIconName,
     options: {
       active: boolean;
       shortcut?: string;
@@ -1181,12 +1224,7 @@ export default function App() {
       }
       onClick={() => navigate(target)}
     >
-      <Mark
-        shape={mark.shape}
-        size={mark.size ?? 6}
-        filled={options.active}
-        dashed={mark.dashed}
-      />
+      <RailIcon name={icon} />
       {label}
       {options.count ? (
         <span
@@ -1197,7 +1235,7 @@ export default function App() {
               : undefined
           }
         >
-          {paddedCount(options.count)}
+          {options.count}
         </span>
       ) : null}
     </button>
@@ -1211,143 +1249,49 @@ export default function App() {
             <span className="brand-name">{appName}</span>
             <span className="brand-tagline">{appTagline}</span>
           </div>
-          <div className="rail-date">
-            <span>LOCAL AGENDA</span>
-            <strong>{dayMonthShort(day)}</strong>
-            <i aria-hidden="true" />
-          </div>
-          <nav aria-label="Workspace sections">
-            {navLink(
-              { kind: "assistant" },
-              "Assistant",
-              { shape: "rhombus" },
-              {
-                active: area === "assistant",
-                shortcut: sectionShortcutKey("assistant"),
-                count: pendingReview ? 1 : undefined,
-                countLabel: "proposal waiting for approval",
-              },
-            )}
-            {navLink(
-              { kind: "tasks" },
-              "Tasks",
-              { shape: "ring", size: 7 },
-              {
-                active: area === "tasks",
-                count: tasksNeedingYou || undefined,
-                countLabel: tasksNeedingYou === 1 ? "needs you" : "need you",
-                attention: tasksNeedingYou > 0,
-              },
-            )}
-            {navLink(
-              { kind: scheduleView },
-              "Schedule",
-              { shape: "rule" },
-              {
-                active: area === "schedule",
-                shortcut: sectionShortcutKey("schedule"),
-              },
-            )}
-            {navLink(
-              { kind: "plans", archived: false },
-              "Projects",
-              { shape: "square" },
-              {
-                active: area === "projects",
-                shortcut: sectionShortcutKey("projects"),
-                count: activePlans.length,
-                countLabel: "active",
-              },
-            )}
-            <div className="rail-plans">
-              {activePlans.map((plan) => {
-                const selected =
-                  view.kind === "plan" && view.planId === plan.id;
-                return (
-                  <button
-                    key={plan.id}
-                    className={`rail-plan ${selected ? "active" : ""}`}
-                    aria-current={selected ? "page" : undefined}
-                    onClick={() =>
-                      navigate({
-                        kind: "plan",
-                        planId: plan.id,
-                        tab: "overview",
-                      })
-                    }
-                  >
-                    <PlanDot plan={plan} />
-                    <span>{plan.title}</span>
-                  </button>
-                );
-              })}
-              <button
-                className="rail-plan new-plan"
-                onClick={() => setNewPlan({ template: null })}
-              >
-                <Glyph>+</Glyph> New plan
-              </button>
-            </div>
-            <p className="rail-group" aria-hidden="true">
-              MORE
-            </p>
-            {navLink(
-              { kind: "inbox" },
-              "Capture inbox",
-              { shape: "rhombus", dashed: true },
-              {
-                active: view.kind === "inbox",
-                shortcut: sectionShortcutKey("inbox"),
-                count: inbox.length,
-                countLabel: "captured",
-              },
-            )}
-            {navLink(
-              { kind: "calendars" },
-              "Calendars",
-              { shape: "square", dashed: true },
-              {
-                active: view.kind === "calendars",
-                shortcut: sectionShortcutKey("calendars"),
-                count: calendars.length,
-              },
-            )}
-            {navLink(
-              { kind: "knowledge" },
-              "What it knows",
-              { shape: "circle", dashed: true },
-              {
-                active: view.kind === "knowledge",
-                shortcut: sectionShortcutKey("knowledge"),
-              },
-            )}
-            {navLink(
-              { kind: "evaluation" },
-              "Model & Evaluation",
-              { shape: "bar", dashed: true },
-              { active: view.kind === "evaluation" },
-            )}
+          <nav aria-label="Main">
+            {navLink({ kind: "assistant" }, "Assistant", "assistant", {
+              active: area === "assistant",
+              shortcut: sectionShortcutKey("assistant"),
+              count: pendingReview ? 1 : undefined,
+              countLabel: "proposal waiting for approval",
+            })}
+            {navLink({ kind: "tasks" }, "Tasks", "tasks", {
+              active: area === "tasks",
+              count: tasksNeedingYou || undefined,
+              countLabel: tasksNeedingYou === 1 ? "needs you" : "need you",
+              attention: tasksNeedingYou > 0,
+            })}
+            {navLink({ kind: scheduleView }, "Planner", "planner", {
+              active: area === "planner",
+              shortcut: sectionShortcutKey("schedule"),
+            })}
+            {navLink({ kind: "evaluation" }, "Assistant check", "check", {
+              active: area === "check",
+            })}
+          </nav>
+          <div className="rail-bottom">
             <button
-              className="rail-link"
+              className={`model-card ${model.tone}`}
+              title="Model settings"
+              onClick={() => navigate({ kind: "settings", tab: "app" })}
+            >
+              <strong>
+                <span className="model-dot" aria-hidden="true" />
+                {model.label}
+              </strong>
+              <span>Runs on this Mac. Nothing leaves it.</span>
+            </button>
+            <button
+              className={`rail-link ${area === "settings" ? "active" : ""}`}
+              aria-current={area === "settings" ? "page" : undefined}
               title={`Settings (${commandShortcutText(",")})`}
               aria-keyshortcuts={commandAriaShortcut(",")}
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => navigate({ kind: "settings", tab: "app" })}
             >
-              <Mark size={7} />
+              <RailIcon name="settings" />
               Settings
             </button>
-          </nav>
-          <section className="privacy-note">
-            <span className="privacy-dot" />
-            <div>
-              <strong>Private by design</strong>
-              <p>Your plans and schedule stay on this device.</p>
-            </div>
-          </section>
-          <div className="rail-footer">
-            {appName.toUpperCase()} / DESKTOP
-            <br />
-            LOCAL-FIRST ASSISTANT
           </div>
         </aside>
 
@@ -1407,8 +1351,25 @@ export default function App() {
               onStop={() => void stopTask()}
             />
           )}
-          {(view.kind === "today" || view.kind === "week") && scheduleTabs}
-          {(view.kind === "plans" || view.kind === "people") && projectTabs}
+          {(view.kind === "tasks" || view.kind === "inbox") && taskTabs}
+          {(view.kind === "today" ||
+            view.kind === "week" ||
+            view.kind === "plans" ||
+            view.kind === "people") &&
+            plannerTabs}
+          {view.kind === "settings" && settingsTabs}
+          {settingsTab === "app" && (
+            <AppSettings
+              status={status}
+              headingRef={settingsHeading}
+              onDataChanged={async () => {
+                await dataChanged();
+                setRestoredDataVersion((version) => version + 1);
+              }}
+              onRefreshStatus={refreshStatus}
+              onMessage={setError}
+            />
+          )}
           {view.kind === "inbox" && (
             <InboxView
               items={inbox}
@@ -1495,7 +1456,7 @@ export default function App() {
               onMessage={setError}
             />
           )}
-          {view.kind === "knowledge" && (
+          {settingsTab === "knowledge" && (
             <KnowledgeView
               headingRef={knowledgeHeading}
               focusToken={focusToken}
@@ -1509,7 +1470,7 @@ export default function App() {
               focusToken={focusToken}
             />
           )}
-          {view.kind === "calendars" && (
+          {settingsTab === "calendars" && (
             <CalendarsView
               version={calendarVersion}
               headingRef={calendarsHeading}
@@ -1564,7 +1525,7 @@ export default function App() {
               capacity={weekCapacity}
               onOpenEvent={setEditor}
               onOpenBlock={mover.editBlock}
-              onOpenCalendars={() => navigate({ kind: "calendars" })}
+              onOpenCalendars={() => navigate(calendarsView)}
               onOpenTask={(task) => setTaskEditor({ task })}
               onToggleTask={(task) => void toggleTask(task)}
               onOpenMilestone={openMilestone}
@@ -1709,7 +1670,7 @@ export default function App() {
                         </p>
                         <button
                           className="secondary-button"
-                          onClick={() => navigate({ kind: "calendars" })}
+                          onClick={() => navigate(calendarsView)}
                         >
                           Open Calendars
                         </button>
@@ -1995,7 +1956,7 @@ export default function App() {
                   <CapacityCard
                     capacity={dayCapacity}
                     isToday={day === today}
-                    onOpenCalendars={() => navigate({ kind: "calendars" })}
+                    onOpenCalendars={() => navigate(calendarsView)}
                   />
                   <section className="quiet-card">
                     <Mark shape="circle" size={14} />
@@ -2110,18 +2071,6 @@ export default function App() {
           />
         )}
         {mover.dialog}
-        {settingsOpen && (
-          <SettingsModal
-            status={status}
-            onClose={() => setSettingsOpen(false)}
-            onDataChanged={async () => {
-              await dataChanged();
-              setRestoredDataVersion((version) => version + 1);
-            }}
-            onRefreshStatus={refreshStatus}
-            onMessage={setError}
-          />
-        )}
         {onboardingOpen && (
           <Onboarding
             status={status}

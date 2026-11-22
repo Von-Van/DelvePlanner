@@ -185,7 +185,6 @@ select:focus-visible,
 .planner-heading p,
 .editor-dialog header p,
 .card-kicker,
-.settings-modal > header p,
 .onboarding-panel > p {
   margin: 0;
   color: var(--muted);
@@ -309,7 +308,6 @@ select:focus-visible,
 .task-action,
 .reset-button,
 .editor-dialog header button,
-.settings-modal > header button,
 .time-resolution button,
 .editor-dialog footer .editor-delete,
 .editor-dialog footer .editor-aside,
@@ -409,45 +407,25 @@ kbd {
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.rail-date {
-  margin: 32px 10px 22px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.rail-date span {
-  color: var(--muted);
-  font: 500 11px/1.2 var(--font-mono);
-  letter-spacing: 0.08em;
-}
-.rail-date strong {
-  color: var(--ink);
-  font: 600 30px/1 var(--font-display);
-}
-.rail-date i {
-  display: none;
-}
 .rail nav {
   min-height: 0;
+  margin-top: 28px;
   display: grid;
-  gap: 2px;
+  gap: 4px;
 }
 .rail-link {
-  min-height: 40px;
+  min-height: 44px;
   border: 0;
   border-radius: var(--radius);
   background: transparent;
   color: var(--text);
   display: grid;
-  grid-template-columns: 16px 1fr auto;
+  grid-template-columns: 18px 1fr auto;
   align-items: center;
   gap: 12px;
   padding: 0 12px;
   text-align: left;
-  font: 500 14px var(--font-ui);
-}
-.rail-link .mark {
-  justify-self: center;
+  font: 500 15px var(--font-ui);
 }
 .rail-link:hover {
   color: var(--ink);
@@ -458,16 +436,13 @@ kbd {
   color: var(--blue-deep);
   font-weight: 600;
 }
-.rail-link.active .mark {
-  --mark-color: var(--blue-deep);
-}
 .rail-count {
   min-width: 24px;
-  padding: 3px 7px;
+  padding: 4px 8px;
   border-radius: var(--radius-pill);
   background: var(--ground);
   color: var(--muted);
-  font: 500 11px/1 var(--font-mono);
+  font: 500 12px/1 var(--font-mono);
   text-align: center;
 }
 .rail-link.active .rail-count {
@@ -478,81 +453,59 @@ kbd {
   background: var(--warning-wash);
   color: var(--warning);
 }
-.rail-plans {
+.rail-icon {
+  justify-self: center;
+}
+.rail-bottom {
+  margin-top: auto;
   display: grid;
-  gap: 1px;
-  margin: 2px 0 6px 26px;
-  max-height: 34vh;
-  overflow-y: auto;
-  scrollbar-width: thin;
+  gap: 12px;
 }
-.rail-plan {
-  min-width: 0;
-  min-height: 32px;
-  border: 0;
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--secondary);
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 0 10px;
-  text-align: left;
-  font: 400 13px var(--font-ui);
-}
-.rail-plan span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.rail-plan:hover,
-.rail-plan.active {
-  color: var(--strong);
-}
-.rail-plan:hover {
-  background: rgba(47, 100, 166, 0.06);
-}
-.rail-plan.active {
-  font-weight: 600;
-  background: var(--blue-wash);
-}
-.rail-plan.new-plan {
-  gap: 8px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.privacy-note {
-  margin: auto 0 18px;
+/* The local model's state, as in the design: a small white card above Settings. */
+.model-card {
   padding: 14px;
-  display: flex;
-  gap: 10px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
   background: var(--ground);
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  font-family: var(--font-ui);
 }
-.privacy-dot {
-  width: 8px;
-  height: 8px;
-  flex: 0 0 8px;
-  margin-top: 4px;
-  border-radius: 50%;
-  background: var(--success-dot);
+.model-card:hover {
+  border-color: var(--frame);
 }
-.privacy-note strong {
+.model-card strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   color: var(--ink);
-  font: 600 13px var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
 }
-.privacy-note p {
-  margin: 4px 0 0;
-  color: var(--secondary);
+.model-card > span {
+  color: var(--muted);
   font-size: 12px;
   line-height: 1.45;
 }
-.rail-footer {
-  padding: 0 10px;
-  color: var(--muted);
-  font: 400 10px/1.7 var(--font-mono);
-  letter-spacing: 0.08em;
+.model-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  border-radius: 50%;
+  background: var(--silver);
+}
+.model-card.ready .model-dot {
+  background: #7cc39a;
+}
+.model-card.busy .model-dot {
+  background: #8fb5e6;
+}
+.model-card.attention .model-dot {
+  background: var(--warning-dot);
+}
+.model-card.problem .model-dot {
+  background: var(--danger-dot);
 }
 
 .workspace {
@@ -1540,8 +1493,7 @@ kbd {
   padding-bottom: 16px;
   border-bottom: 1px solid var(--rule);
 }
-.editor-dialog header button,
-.settings-modal > header button {
+.editor-dialog header button {
   width: 28px;
   height: 28px;
   border: 1px solid var(--control);
@@ -1888,29 +1840,9 @@ kbd {
 }
 
 /* Settings */
-.settings-modal {
-  width: min(880px, 100%);
-  max-height: calc(100vh - 42px);
-  overflow-y: auto;
-  padding: 28px;
-  border: 1px solid var(--control);
-  background: var(--ground);
-  color: var(--text);
-  box-shadow: 0 24px 60px rgba(21, 27, 34, 0.18);
-  border-radius: var(--radius-lg);
+.settings-page .settings-grid {
+  margin-top: 6px;
 }
-.settings-modal > header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  margin-bottom: 22px;
-  padding-bottom: 18px;
-  border-bottom: 1px solid var(--rule);
-}
-.settings-modal > header p {
-  margin: 0 0 9px;
-}
-.settings-modal h2,
 .onboarding-panel h2 {
   margin: 0;
   color: var(--ink);
@@ -4626,13 +4558,7 @@ kbd.off {
   gap: 4px;
 }
 
-/* Assistant-first shell: the Assistant home, the rail's secondary group, and area tabs. */
-.rail-group {
-  margin: 16px 10px 4px;
-  color: var(--muted);
-  font: 500 11px/1 var(--font-mono);
-  letter-spacing: 0.08em;
-}
+/* Assistant-first shell: the Assistant home and area tabs. */
 .section-tabs {
   margin: 0 0 22px;
   display: flex;
